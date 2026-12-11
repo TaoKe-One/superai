@@ -74,7 +74,7 @@ export interface PlaybackStatus {
 export class MiotClient {
   private readonly store: JsonStore;
   private readonly fetchImpl: typeof fetch;
-  private readonly playbackUrl?: (url: string) => string;
+  private readonly playbackUrl?: (url: string) => string | undefined;
   private readonly logins = new Map<string, LoginSession>();
   private readonly playbackStatusCache = new Map<
     string,
@@ -95,7 +95,7 @@ export class MiotClient {
   constructor(
     store: JsonStore,
     fetchImpl: typeof fetch = fetch,
-    playbackUrl?: (url: string) => string,
+    playbackUrl?: (url: string) => string | undefined,
     useMiotSpeech = fetchImpl === fetch,
   ) {
     this.store = store;
@@ -678,7 +678,7 @@ export class MiotClient {
         calls = [
           musicPlaybackRequest(
             device?.hardware || device?.model || "",
-            this.playbackUrl ? this.playbackUrl(args.url) : args.url,
+            this.playbackUrl?.(args.url) ?? args.url,
           ),
         ];
         break;

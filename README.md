@@ -23,7 +23,7 @@
 
 ## 部署
 
-任选一种部署方式。部署完成后，可在部署机上打开 [http://localhost:8787](http://localhost:8787)。
+任选一种部署方式。部署后通过部署机的局域网地址访问 `8787`。只用网页播放器时，可以在部署机上打开 [http://localhost:8787](http://localhost:8787)。
 
 ### 方式一：Docker 镜像
 
@@ -31,18 +31,18 @@ GHCR 镜像内置 FFmpeg，包含 Linux `amd64` 和 `arm64` 两个版本。Docke
 
 ```bash
 docker run -d --name superai --restart unless-stopped \
-  -p 8787:8787 -v superai-data:/data \
-  ghcr.io/taoke-one/superai:0.1.8
+  -p 8787:8787 -p 8788:8788 -v superai-data:/data \
+  ghcr.io/taoke-one/superai:0.1.9
 ```
 
-配置、歌单和密钥保存在 `superai-data` 数据卷。[Docker Hub](https://hub.docker.com/r/taokeone/superai) · [GitHub Container Registry](https://github.com/TaoKe-One/superai/pkgs/container/superai)。当前 v0.1.8 已确认发布到 GHCR。Docker Hub 仅作为同步完成后的可选地址，当前请使用上面的 GHCR 地址。
+配置、歌单和密钥保存在 `superai-data` 数据卷。[Docker Hub](https://hub.docker.com/r/taokeone/superai) · [GitHub Container Registry](https://github.com/TaoKe-One/superai/pkgs/container/superai)。此版本在 GitHub Releases 发布后可从 GHCR 拉取。发布前可在源码目录运行 `docker compose up -d --build`。Docker Hub 仅作为同步完成后的可选地址。
 
-`-p 8787:8787` 将端口发布到宿主机的所有接口。局域网设备用 `http://<部署机局域网IP>:8787` 访问，只允许本机访问时用 `-p 127.0.0.1:8787:8787`。已有容器需要沿用原数据卷重新创建，才能更改端口绑定。[局域网访问](docs/deployment.md#局域网访问)
+`8787` 用于访问网页，`8788` 用于小爱音箱的歌曲转跳。使用音箱时，用 `http://<部署机局域网IP>:8787` 登录一次，平台会自动记住投放地址。请将 `8788` 留在局域网内。[局域网访问](docs/deployment.md#局域网访问)
 
 也可以直接拉取 GitHub 镜像，或将上面的镜像名替换为同一地址。
 
 ```bash
-docker pull ghcr.io/taoke-one/superai:0.1.8
+docker pull ghcr.io/taoke-one/superai:0.1.9
 ```
 
 ### 方式二：Docker Compose
@@ -52,10 +52,11 @@ docker pull ghcr.io/taoke-one/superai:0.1.8
 ```yaml
 services:
   superai:
-    image: ghcr.io/taoke-one/superai:0.1.8
+    image: ghcr.io/taoke-one/superai:0.1.9
     restart: unless-stopped
     ports:
       - "8787:8787"
+      - "8788:8788"
     volumes:
       - speaker-data:/data
 
@@ -69,9 +70,9 @@ volumes:
 docker compose up -d
 ```
 
-也可以将 `image` 改为 `ghcr.io/taoke-one/superai:0.1.8`。已有 Compose 部署请在原项目中更新镜像，以继续使用原数据卷。[仓库内的 Compose 配置](docs/deployment.md#docker-compose)
+已有 Compose 部署请在原项目中更新镜像与端口映射，继续使用原数据卷。[仓库内的 Compose 配置](docs/deployment.md#docker-compose)
 
-标准部署只需要发布 `8787`。如果音箱收到音乐投放后停在 0 秒，再按[音箱地址转跳配置](docs/deployment.md#音箱收到投放后没有声音)显式启用 `8788`。转跳端口只绑定音箱可访问的局域网地址，不能使用 `127.0.0.1`，也不要做公网端口转发。
+如果音箱收到投放后仍停在 0 秒，请检查音箱能否访问部署机的 `8788` 端口。使用反向代理或自定义端口时可以手动指定音箱地址。[音箱投放排查](docs/deployment.md#音箱收到投放后没有声音)
 
 ### 方式三：命令行
 

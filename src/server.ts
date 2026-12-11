@@ -58,7 +58,7 @@ import {
 } from "./music/assistant-selection.ts";
 import { PlaybackService } from "./playback/service.ts";
 import { PLAYBACK_MODE_NAMES } from "./playback/mode.ts";
-import { SpeakerUrlRelay } from "./playback/url-relay.ts";
+import { relayHostFromBrowser, SpeakerUrlRelay } from "./playback/url-relay.ts";
 import { MiotClient } from "./miot/client.ts";
 import { startAdminControl } from "./security/admin-control.ts";
 import { AdminAuth } from "./security/auth.ts";
@@ -267,7 +267,7 @@ export interface AppServerOptions {
   adminControl?: boolean;
   fetchImpl?: typeof fetch;
   voiceIntervalMs?: number;
-  playbackUrl?: (url: string) => string;
+  speakerRelay?: SpeakerUrlRelay;
   updateSocket?: string;
 }
 
@@ -284,7 +284,10 @@ export async function createAppServer(options: AppServerOptions = {}) {
     (process.env.SUPERAI_UPDATES === "true"
       ? UPDATE_SOCKET
       : (process.env.SUPERAI_MANAGED_UPDATE_SOCKET ?? ""));
-  const miot = new MiotClient(store, fetchImpl, options.playbackUrl);
+  const relay = options.speakerRelay;
+  const miot = new MiotClient(store, fetchImpl, (url) =>
+    relay?.issue(url, store.speakerRelayLanHost),
+  );
   const playback = playbackFor(store, miot, fetchImpl);
   const lx = new LxMusicService(store, fetchImpl);
   const music = new MusicServices(store, fetchImpl);
@@ -857,6 +860,23 @@ export async function createAppServer(options: AppServerOptions = {}) {
       }
 
       if (url.pathname === "/api/status" && request.method === "GET") {
+        if (relay?.automatic) {
+          const lanHost = relayHostFromBrowser(
+            request.headers.host,
+            request.headers.referer,
+          );
+          if (lanHost && lanHost !== store.speakerRelayLanHost) {
+            await store
+              .update((state) => {
+                state.config.speakerRelayLanHost = lanHost;
+              })
+              .catch((error) => {
+                logs.detail("WARN", "speaker_relay.save_address_error", {
+                  error,
+                });
+              });
+          }
+        }
         const state = store.snapshot().config;
         sendJson(response, 200, {
           ai: {
@@ -2587,7 +2607,7 @@ if (isMain) {
   try {
     server = await createAppServer({
       adminControl: true,
-      playbackUrl: relay ? (url) => relay.issue(url) : undefined,
+      speakerRelay: relay,
     });
   } catch (error) {
     await relay?.close();

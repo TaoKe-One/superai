@@ -1,5 +1,29 @@
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
+import { isIPv4 } from "node:net";
+
+export function relayLanHost(host: string | undefined): host is string {
+  return Boolean(
+    host &&
+    isIPv4(host) &&
+    /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(host),
+  );
+}
+
+// Only learn from the address the authenticated browser actually opened.
+export function relayHostFromBrowser(host?: string, referrer?: string) {
+  if (!host || !referrer) return;
+  const url = URL.parse(referrer);
+  if (
+    url &&
+    ["http:", "https:"].includes(url.protocol) &&
+    !url.username &&
+    !url.password &&
+    url.host === host &&
+    relayLanHost(url.hostname)
+  )
+    return url.hostname;
+}
 
 interface RelayOptions {
   host: string;
@@ -34,6 +58,7 @@ export class SpeakerUrlRelay {
     response.writeHead(302, { location: ticket.target }).end();
   });
   private baseUrl = "";
+  private listenPort = 0;
   private readonly now: () => number;
   private readonly options: RelayOptions;
 
@@ -58,8 +83,12 @@ export class SpeakerUrlRelay {
     )
       throw new Error("音箱转跳有效期或容量无效");
     if (options.baseUrl) this.validateBase(options.baseUrl);
-    else if (["0.0.0.0", "::"].includes(options.host))
-      throw new Error("音箱转跳监听全部地址时必须配置 SPEAKER_RELAY_BASE_URL");
+  }
+
+  get automatic() {
+    return (
+      !this.options.baseUrl && ["0.0.0.0", "::"].includes(this.options.host)
+    );
   }
 
   private validateBase(raw: string) {
@@ -88,16 +117,25 @@ export class SpeakerUrlRelay {
     const host = this.options.host.includes(":")
       ? "[" + this.options.host + "]"
       : this.options.host;
-    this.baseUrl = this.options.baseUrl
-      ? this.validateBase(this.options.baseUrl)
-      : "http://" + host + ":" + address.port;
+    this.listenPort = address.port;
+    if (!this.automatic) {
+      this.baseUrl = this.options.baseUrl
+        ? this.validateBase(this.options.baseUrl)
+        : "http://" + host + ":" + address.port;
+    }
     return this;
   }
 
-  issue(target: string) {
+  issue(target: string, lanHost?: string) {
+    if (!this.server.listening) throw new Error("音箱转跳未启动");
+    // Automatic mode only changes URLs with query parameters. Without a
+    // known LAN address, preserve the original playback path.
+    if (this.automatic && !relayLanHost(lanHost)) return;
     const url = httpUrl(target);
-    if (!this.baseUrl || !this.server.listening)
-      throw new Error("音箱转跳未启动");
+    if (this.automatic && !url.search) return;
+    const baseUrl = this.automatic
+      ? "http://" + lanHost + ":" + this.listenPort
+      : this.baseUrl;
     for (const [path, ticket] of this.tickets)
       if (ticket.expiresAt <= this.now()) this.tickets.delete(path);
     // Never evict a still-playing song to make room for a new command.
@@ -110,7 +148,7 @@ export class SpeakerUrlRelay {
       target: url.href,
       expiresAt: this.now() + (this.options.ttlMs ?? 30 * 60_000),
     });
-    return this.baseUrl + path;
+    return baseUrl + path;
   }
 
   async close() {

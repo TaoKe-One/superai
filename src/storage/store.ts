@@ -85,6 +85,7 @@ export interface StoredState {
     voiceMonitorEnabled: boolean;
     selectedDeviceId: string;
     defaultLocation: string;
+    speakerRelayLanHost?: string;
     devices: MiotDevice[];
     xiaomi: null | {
       userId: string;
@@ -182,6 +183,10 @@ export class JsonStore {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       await this.persist();
     }
+  }
+
+  get speakerRelayLanHost() {
+    return this.state.config.speakerRelayLanHost;
   }
 
   snapshot(): StoredState {
@@ -498,6 +503,7 @@ function normalizeState(value: unknown): StoredState {
     admin,
     config: {
       defaultLocation: string(config.defaultLocation).trim().slice(0, 80),
+      speakerRelayLanHost: string(config.speakerRelayLanHost) || undefined,
       ai: {
         baseUrl: stringField(ai, "baseUrl"),
         model: stringField(ai, "model"),

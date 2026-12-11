@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { request } from "node:http";
 import { join } from "node:path";
-import { SpeakerUrlRelay } from "../src/playback/url-relay.ts";
+import {
+  relayHostFromBrowser,
+  SpeakerUrlRelay,
+} from "../src/playback/url-relay.ts";
 import { createAppServer } from "../src/server.ts";
 import { JsonStore } from "../src/storage/store.ts";
 
@@ -68,7 +72,6 @@ test("relay rejects unsafe targets and unusable advertised bases", async (t) => 
   for (const options of [
     { host: "", port: 0 },
     { host: "127.0.0.1", port: -1 },
-    { host: "0.0.0.0", port: 0 },
     { host: "127.0.0.1", port: 0, baseUrl: "http://0.0.0.0:8788" },
     {
       host: "127.0.0.1",
@@ -93,7 +96,10 @@ test("relay rejects unsafe targets and unusable advertised bases", async (t) => 
 test("the HTTP playback route delivers an opaque URL to L05C while retaining encrypted original metadata", async (t) => {
   const relay = await relayFor(t);
   const dataDir = await mkdtemp(join(tmpdir(), "speaker-relay-http-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  t.after(async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+    await rm(dataDir, { recursive: true, force: true });
+  });
   const store = new JsonStore(dataDir);
   await store.init();
   await store.update((state) => {
@@ -117,7 +123,7 @@ test("the HTTP playback route delivers an opaque URL to L05C while retaining enc
   const deliveries = [];
   const server = await createAppServer({
     dataDir,
-    playbackUrl: (url) => relay.issue(url),
+    speakerRelay: relay,
     fetchImpl: async (_input, options) => {
       const method = options.body.get("method");
       if (method === "player_get_play_status")
@@ -174,4 +180,173 @@ test("the HTTP playback route delivers an opaque URL to L05C while retaining enc
   const saved = await readFile(join(dataDir, "state.json"), "utf8");
   assert.equal(saved.includes("vkey"), false);
   assert.equal(saved.includes(deliveries[0]), false);
+  await server.flushLogs();
+});
+
+test("browser address detection uses a matching private IPv4 origin", () => {
+  for (const host of ["10.0.0.3", "172.16.0.3", "192.168.1.3"]) {
+    assert.equal(relayHostFromBrowser(host, "http://" + host + "/"), host);
+  }
+  for (const host of [
+    "localhost",
+    "127.0.0.1",
+    "0.0.0.0",
+    "8.8.8.8",
+    "172.32.0.3",
+    "198.18.0.1",
+    "superai.example",
+    "[::1]",
+  ]) {
+    assert.equal(relayHostFromBrowser(host, "http://" + host + "/"), undefined);
+  }
+  assert.equal(
+    relayHostFromBrowser("192.168.1.3", "http://superai.example/"),
+    undefined,
+  );
+  assert.equal(relayHostFromBrowser("192.168.1.3"), undefined);
+});
+
+test("the default relay learns from an authenticated LAN visit and casts after a restart", async (t) => {
+  const relay = await relayFor(t, { host: "0.0.0.0" });
+  const probeRelay = relay.issue(signed, "192.168.2.20");
+  const relayPort = new URL(probeRelay).port;
+  assert.equal(relay.issue(signed), undefined);
+  assert.equal(
+    relay.issue("http://stream.example/song.mp3", "192.168.2.20"),
+    undefined,
+  );
+  const dataDir = await mkdtemp(join(tmpdir(), "speaker-auto-relay-"));
+  t.after(async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const store = new JsonStore(dataDir);
+  await store.init();
+  await store.update((state) => {
+    state.config.selectedDeviceId = "fixture";
+    state.config.devices = [
+      {
+        deviceId: "fixture",
+        name: "test",
+        hardware: "L05C",
+        model: "L05C",
+        presence: "online",
+      },
+    ];
+    state.config.xiaomi = {
+      userId: "fixture",
+      passToken: store.encrypt("pass"),
+      serviceToken: store.encrypt("service"),
+      serviceTokenExpiresAt: Date.now() + 600000,
+    };
+  });
+  const selected = [];
+  async function start() {
+    const server = await createAppServer({
+      dataDir,
+      speakerRelay: relay,
+      fetchImpl: async (_input, options) => {
+        const method = options.body.get("method");
+        if (method === "player_get_play_status")
+          return Response.json({
+            code: 0,
+            data: { info: JSON.stringify({ status: 2 }) },
+          });
+        assert.equal(method, "player_play_music");
+        const music = JSON.parse(JSON.parse(options.body.get("message")).music);
+        selected.push(music.payload.audio_items[0].stream.url);
+        return Response.json({ code: 0, data: { code: 0 } });
+      },
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    t.after(
+      () =>
+        new Promise((resolve) => {
+          if (!server.listening) return resolve();
+          server.close(resolve);
+          server.closeAllConnections();
+        }),
+    );
+    return server;
+  }
+  function status(server, headers) {
+    return new Promise((resolve, reject) => {
+      const req = request(
+        {
+          hostname: "127.0.0.1",
+          port: server.address().port,
+          path: "/api/status",
+          headers,
+        },
+        (res) => {
+          res.resume();
+          res.once("end", () => resolve(res.statusCode));
+          res.once("error", reject);
+        },
+      );
+      req.once("error", reject);
+      req.end();
+    });
+  }
+  const base = (server) => "http://127.0.0.1:" + server.address().port;
+  const lan = {
+    host: "192.168.2.20:8787",
+    referer: "http://192.168.2.20:8787/",
+  };
+  const server = await start();
+  const password = "correct horse battery staple";
+  const setup = await fetch(base(server) + "/api/setup", {
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
+  assert.equal(setup.status, 201);
+  const cookie = setup.headers.get("set-cookie").split(";", 1)[0];
+  assert.equal(await status(server, lan), 401);
+  assert.equal(
+    await status(server, { ...lan, referer: "http://127.0.0.1:8787/", cookie }),
+    200,
+  );
+  const state = async () =>
+    JSON.parse(await readFile(join(dataDir, "state.json"), "utf8"));
+  assert.equal(Boolean((await state()).config.speakerRelayLanHost), false);
+  assert.equal(await status(server, { ...lan, cookie }), 200);
+  assert.equal((await state()).config.speakerRelayLanHost, "192.168.2.20");
+
+  await new Promise((resolve) => {
+    server.close(resolve);
+    server.closeAllConnections();
+  });
+  await server.flushLogs();
+  const restarted = await start();
+  const login = await fetch(base(restarted) + "/api/login", {
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
+  assert.equal(login.status, 200);
+  const cast = await fetch(base(restarted) + "/api/music/play", {
+    method: "POST",
+    headers: { cookie: login.headers.get("set-cookie").split(";", 1)[0] },
+    body: JSON.stringify({
+      track: {
+        id: "fixture",
+        sourceId: "test",
+        title: "Song",
+        artist: "Artist",
+        playUrl: signed,
+      },
+    }),
+  });
+  assert.equal(cast.status, 200, await cast.text());
+  assert.equal(selected.length, 1);
+  const ticket = new URL(selected[0]);
+  assert.equal(ticket.host, "192.168.2.20:" + relayPort);
+  assert.equal(ticket.search, "");
+  ticket.hostname = "127.0.0.1";
+  const response = await fetch(ticket, {
+    redirect: "manual",
+    headers: { range: "bytes=0-1" },
+  });
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("location"), signed);
+  await restarted.flushLogs();
 });
