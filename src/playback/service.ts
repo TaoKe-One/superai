@@ -14,6 +14,7 @@ import type { StoredState } from "../storage/store.ts";
 import { createHash } from "node:crypto";
 
 const queueLocks = new WeakMap<JsonStore, Map<string, Promise<void>>>();
+const volumeLocks = new WeakMap<JsonStore, Map<string, Promise<void>>>();
 const POLL_INTERVAL_MS = 3000;
 type ResolveFirstPlayable = (
   tracks: MusicTrack[],
@@ -48,6 +49,8 @@ export class PlaybackService {
         startedAt: number;
         enabled: boolean;
         resumed?: boolean;
+        progressReported?: boolean;
+        startWarning?: boolean;
         last?: PlaybackStatus;
         estimatedEndAt?: number;
         zeroStatusSampleAt?: number;
@@ -387,6 +390,32 @@ export class PlaybackService {
             session.estimatedEndAt = undefined;
           }
         }
+        if (!session.resumed && !session.progressReported) {
+          const elapsedMs = sample.sampledAt - session.startedAt;
+          if (
+            sample.status === 1 &&
+            sample.hasPosition &&
+            sample.position > 0 &&
+            sample.position <= elapsedMs / 1000 + 5
+          ) {
+            session.progressReported = true;
+            this.logs?.detail("INFO", "playback.progress", {
+              elapsedMs,
+              position: sample.position,
+            });
+          } else if (
+            !session.startWarning &&
+            elapsedMs >= 12000 &&
+            sample.position === 0
+          ) {
+            session.startWarning = true;
+            this.logs?.detail("WARN", "playback.no_progress", {
+              elapsedMs,
+              status: sample.status,
+              platform: tracks[currentIndex]?.lx?.platform,
+            });
+          }
+        }
         // A play acknowledgement can precede the decoder switching away from old media.
         if (
           !endedByDuration &&
@@ -459,15 +488,38 @@ export class PlaybackService {
     checkExecution(context);
     if (command === "tts")
       return this.speak(deviceId, args.text ?? "", context);
-    if (command !== "volume") this.cancelSpeechResume();
+    if (command === "volume") {
+      return this.withLock(
+        async () => {
+          checkExecution(context);
+          context?.onStage?.("sending");
+          const startedAt = Date.now();
+          const result = await this.miot.execute(
+            deviceId,
+            command,
+            args,
+            context?.signal,
+          );
+          this.logs?.detail("INFO", "playback.volume", {
+            volume: args.volume,
+            elapsedMs: Date.now() - startedAt,
+          });
+          context?.onStage?.("accepted");
+          return result;
+        },
+        volumeLocks,
+        deviceId,
+      );
+    }
+    this.cancelSpeechResume();
     // Cancel a pending automatic resolution immediately, before waiting on the queue lock.
     const pendingSession = this.currentSession();
-    if (command !== "volume" && pendingSession?.deviceId === deviceId) {
+    if (pendingSession?.deviceId === deviceId) {
       this.session = { ...pendingSession, enabled: false, last: undefined };
     }
     return this.withLock(async () => {
       const session = this.currentSession();
-      if (command !== "volume" && session?.deviceId === deviceId) {
+      if (session?.deviceId === deviceId) {
         this.session =
           command === "pause" || command === "resume"
             ? { ...session, enabled: false, last: undefined }
@@ -707,6 +759,7 @@ export class PlaybackService {
     if (!Number.isInteger(index) || index < 0 || index >= tracks.length)
       throw new Error("队列中没有这首歌曲");
     checkExecution(context);
+    const resolvingAt = Date.now();
     let track = tracks[index];
     let resolved: string | PlaybackResolution;
     if (track.lx && alternates && this.resolveFirstPlayable) {
@@ -736,10 +789,14 @@ export class PlaybackService {
     if (this.session && !isCurrent)
       this.session = { ...this.session, enabled: false, last: undefined };
     context?.onStage?.("sending");
+    const sendingAt = Date.now();
     await this.miot.execute(
       deviceId,
       "play",
-      { url: typeof resolved === "string" ? resolved : resolved.url },
+      {
+        url: typeof resolved === "string" ? resolved : resolved.url,
+        ...(track.lx ? { platform: track.lx.platform } : {}),
+      },
       context?.signal,
       isCurrent,
     );
@@ -781,6 +838,8 @@ export class PlaybackService {
       };
     } else this.playbackResolution = undefined;
     this.logs?.detail("INFO", "playback.accepted", {
+      resolveMs: sendingAt - resolvingAt,
+      commandMs: startedAt - sendingAt,
       title: track.title,
       artist: track.artist,
       index,
@@ -797,14 +856,16 @@ export class PlaybackService {
     };
   }
 
-  private async withLock<T>(operation: () => Promise<T>): Promise<T> {
-    let locks = queueLocks.get(this.store);
+  private async withLock<T>(
+    operation: () => Promise<T>,
+    registry = queueLocks,
+    key = this.scopeDeviceId ?? this.store.selectedDeviceId,
+  ): Promise<T> {
+    let locks = registry.get(this.store);
     if (!locks) {
       locks = new Map();
-      queueLocks.set(this.store, locks);
+      registry.set(this.store, locks);
     }
-    const key =
-      this.scopeDeviceId ?? this.store.snapshot().config.selectedDeviceId;
     const previous = locks.get(key) ?? Promise.resolve();
     let release!: () => void;
     const current = new Promise<void>((resolve) => {

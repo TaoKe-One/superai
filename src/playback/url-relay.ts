@@ -38,7 +38,7 @@ interface RelayOptions {
 export class SpeakerUrlRelay {
   private readonly tickets = new Map<
     string,
-    { target: string; expiresAt: number }
+    { target: string; expiresAt: number; onGet?: (range: boolean) => void }
   >();
   private readonly server = createServer((request, response) => {
     const path = request.url ?? "";
@@ -56,6 +56,10 @@ export class SpeakerUrlRelay {
     }
     // Keep signed query parameters byte-for-byte intact, outside the Mina message.
     response.writeHead(302, { location: ticket.target }).end();
+    if (request.method === "GET" && ticket.onGet) {
+      ticket.onGet(Boolean(request.headers.range));
+      ticket.onGet = undefined;
+    }
   });
   private baseUrl = "";
   private listenPort = 0;
@@ -126,13 +130,17 @@ export class SpeakerUrlRelay {
     return this;
   }
 
-  issue(target: string, lanHost?: string) {
+  issue(
+    target: string,
+    lanHost?: string,
+    options: { force?: boolean; onGet?: (range: boolean) => void } = {},
+  ) {
     if (!this.server.listening) throw new Error("音箱转跳未启动");
-    // Automatic mode only changes URLs with query parameters. Without a
-    // known LAN address, preserve the original playback path.
+    // Preserve plain URLs unless the playback adapter requests a short URL.
+    // Never guess a host address from a Docker bridge or a proxy header.
     if (this.automatic && !relayLanHost(lanHost)) return;
     const url = httpUrl(target);
-    if (this.automatic && !url.search) return;
+    if (this.automatic && !url.search && !options.force) return;
     const baseUrl = this.automatic
       ? "http://" + lanHost + ":" + this.listenPort
       : this.baseUrl;
@@ -146,6 +154,7 @@ export class SpeakerUrlRelay {
     const path = "/audio/" + randomBytes(32).toString("base64url") + extension;
     this.tickets.set(path, {
       target: url.href,
+      onGet: options.onGet,
       expiresAt: this.now() + (this.options.ttlMs ?? 30 * 60_000),
     });
     return baseUrl + path;

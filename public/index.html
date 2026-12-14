@@ -1293,6 +1293,9 @@
           ...options,
           headers: {
             "content-type": "application/json",
+            ...(path === "/api/status"
+              ? { "x-superai-origin": location.origin }
+              : {}),
             ...globalThis.SuperAILog.headers(),
             ...(options.headers || {}),
           },

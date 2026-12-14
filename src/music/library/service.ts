@@ -50,11 +50,11 @@ export class MusicServices {
     this.fetchImpl = fetchImpl;
   }
   assertOnline() {
-    if (this.store.snapshot().config.musicServices.mode === "private")
+    if (this.store.musicMode === "private")
       throw new Error("当前仅使用私人音乐库，LX 在线目录与音源已停用");
   }
   assertTrack(track: MusicTrack) {
-    const mode = this.store.snapshot().config.musicServices.mode;
+    const mode = this.store.musicMode;
     if (track.library) {
       if (mode === "online" || mode === "legacy")
         throw new Error("当前音乐模式未启用私人音乐库");
@@ -67,9 +67,7 @@ export class MusicServices {
       );
   }
   private adapter(id: string) {
-    const c = this.store
-      .snapshot()
-      .config.musicServices.libraries.find((l) => l.id === id && l.enabled);
+    const c = this.store.enabledLibrary(id);
     if (!c) throw new Error("音乐库已停用或不存在");
     let cache = adapters.get(this.store);
     if (!cache) adapters.set(this.store, (cache = new Map()));
@@ -209,7 +207,7 @@ export class MusicServices {
       this.store,
       withExecutionSignal(this.fetchImpl, deadline),
     );
-    const mode = this.store.snapshot().config.musicServices.mode;
+    const mode = this.store.musicMode;
     if (mode === "private" || mode === "hybrid") {
       const local = this.store
         .snapshot()
@@ -309,11 +307,7 @@ export class MusicServices {
     return { tracks, sourceErrors };
   }
   private requirePrivate() {
-    if (
-      !["private", "hybrid"].includes(
-        this.store.snapshot().config.musicServices.mode,
-      )
-    )
+    if (!["private", "hybrid"].includes(this.store.musicMode))
       throw new Error("当前模式未启用私人音乐库");
   }
   async browse(id: string, query: string, page: number) {
@@ -378,7 +372,7 @@ export class MusicServices {
         id,
         expires,
         c ? libraryFingerprint(c) : "removed",
-        this.store.snapshot().config.musicServices.mode,
+        this.store.musicMode,
       ].join("\n"),
     );
   }

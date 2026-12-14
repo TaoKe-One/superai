@@ -188,9 +188,7 @@ const playbackFor = (
               [...services.values()].map((service) => service.stopMonitoring()),
             );
           };
-        const service = resolveService(
-          store.snapshot().config.selectedDeviceId,
-        );
+        const service = resolveService(store.selectedDeviceId);
         const value = Reflect.get(service, property, service);
         return typeof value === "function" ? value.bind(service) : value;
       },
@@ -285,9 +283,29 @@ export async function createAppServer(options: AppServerOptions = {}) {
       ? UPDATE_SOCKET
       : (process.env.SUPERAI_MANAGED_UPDATE_SOCKET ?? ""));
   const relay = options.speakerRelay;
-  const miot = new MiotClient(store, fetchImpl, (url) =>
-    relay?.issue(url, store.speakerRelayLanHost),
-  );
+  let relaySequence = 0;
+  const miot = new MiotClient(store, fetchImpl, (url, force) => {
+    if (!relay) return;
+    const sequence = ++relaySequence;
+    const started = Date.now();
+    const issued = relay.issue(url, store.speakerRelayLanHost, {
+      force,
+      onGet: (range) =>
+        logs.detail("INFO", "speaker_relay.get", {
+          sequence,
+          range,
+          elapsedMs: Date.now() - started,
+        }),
+    });
+    if (issued)
+      logs.detail("INFO", "speaker_relay.issued", {
+        sequence,
+        automatic: relay.automatic,
+      });
+    else if (force || new URL(url).search)
+      logs.detail("WARN", "speaker_relay.missing_address", { sequence });
+    return issued;
+  });
   const playback = playbackFor(store, miot, fetchImpl);
   const lx = new LxMusicService(store, fetchImpl);
   const music = new MusicServices(store, fetchImpl);
@@ -618,6 +636,41 @@ export async function createAppServer(options: AppServerOptions = {}) {
         sendJson(response, 401, { error: "authentication_required" });
         return;
       }
+      if (
+        relay?.automatic &&
+        ((request.method === "GET" && path === "/api/status") ||
+          (request.method === "POST" &&
+            [
+              "/api/lx/player/play",
+              "/api/music/play",
+              "/api/music/queue/play",
+              "/api/miot/control",
+            ].includes(path)))
+      ) {
+        const hint = request.headers["x-superai-origin"];
+        const origin = request.headers.origin;
+        const referrer = request.headers.referer;
+        const host = request.headers.host;
+        const lanHost = relayHostFromBrowser(
+          host,
+          referrer ?? origin ?? (typeof hint === "string" ? hint : undefined),
+        );
+        if (
+          lanHost &&
+          (!origin || relayHostFromBrowser(host, origin) === lanHost) &&
+          lanHost !== store.speakerRelayLanHost
+        ) {
+          await store
+            .update((state) => {
+              state.config.speakerRelayLanHost = lanHost;
+            })
+            .catch((error) => {
+              logs.detail("WARN", "speaker_relay.save_address_error", {
+                error,
+              });
+            });
+        }
+      }
       if (path === UI_LOG_PATH && request.method === "POST") {
         const { events } = objectValue(await readJson(request, 32768));
         if (!Array.isArray(events) || events.length > 25)
@@ -860,23 +913,6 @@ export async function createAppServer(options: AppServerOptions = {}) {
       }
 
       if (url.pathname === "/api/status" && request.method === "GET") {
-        if (relay?.automatic) {
-          const lanHost = relayHostFromBrowser(
-            request.headers.host,
-            request.headers.referer,
-          );
-          if (lanHost && lanHost !== store.speakerRelayLanHost) {
-            await store
-              .update((state) => {
-                state.config.speakerRelayLanHost = lanHost;
-              })
-              .catch((error) => {
-                logs.detail("WARN", "speaker_relay.save_address_error", {
-                  error,
-                });
-              });
-          }
-        }
         const state = store.snapshot().config;
         sendJson(response, 200, {
           ai: {
@@ -1465,15 +1501,8 @@ export async function createAppServer(options: AppServerOptions = {}) {
           "volume",
         ]);
         if (!allowed.has(command)) throw new Error("不支持的音箱操作");
-        const deviceId =
-          stringValue(body.deviceId) ||
-          store.snapshot().config.selectedDeviceId;
-        if (
-          !store
-            .snapshot()
-            .config.devices.some((device) => device.deviceId === deviceId)
-        )
-          throw new Error("请先选择音箱");
+        const deviceId = stringValue(body.deviceId) || store.selectedDeviceId;
+        if (!store.device(deviceId)) throw new Error("请先选择音箱");
         const targetPlayback = playbackFor(store, miot, fetchImpl, deviceId);
         const result =
           command === "next" || command === "previous"

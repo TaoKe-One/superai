@@ -28,6 +28,8 @@ Search your private library by song or artist in the player. The screenshots use
 
 Open **Player → Music Sources**, import a compatible LX script you have permission to use from a file or URL (up to 2 MiB per script), enable it, and run the availability check. Search, charts, and playlists provide catalog entries. Playback sources resolve the stream URLs. The check validates sample tracks. If a QQ Music track fails, confirm the source is enabled and supports QQ Music, then test the requested track.
 
+For manual playback, sources are ranked by cooldown, priority and health. If the preferred source is slow, another check starts every 300 ms within the same priority and cooldown tier, up to three at a time. The first verified stream wins and the remaining checks are cancelled. Volume controls stay responsive during resolution. Dragging the slider keeps only the most recent pending value.
+
 For a voice request for a specific song, SuperAI searches the online platforms supported by enabled LX sources in parallel and matches the title and artist. It checks matching recordings from NetEase Cloud Music, QQ Music, Kugou, and Kuwo in parallel, starting with one source per platform and running up to four checks at a time. It tries Migu once the other platforms have failed. Within each platform, cooldown, priority, and recent availability determine source order. SuperAI casts the first version to pass the audio check, saves it in the queue, and cancels the other checks. Say “用 QQ 音乐播放周杰伦的晴天” to compare sources within QQ Music only.
 
 When you ask to hear an artist’s music or popular songs, SuperAI queues up to 20 distinct tracks by that artist by default.

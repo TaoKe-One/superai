@@ -529,3 +529,53 @@ test("temporary detach keeps browser audio until a successful manual or voice ca
     "an already observed voice command cannot reattach",
   );
 });
+
+test("volume drag skips intermediate values and ignores stale playback polls", async () => {
+  const calls = [],
+    pending = Promise.withResolvers(),
+    poll = Promise.withResolvers();
+  let tick;
+  const context = {
+    document: {
+      visibilityState: "visible",
+      querySelector: () => ({ addEventListener() {} }),
+      addEventListener() {},
+    },
+    window: { addEventListener() {} },
+    location: { origin: "http://fixture.example" },
+    setInterval(fn, ms) {
+      if (ms === 4000) tick = fn;
+    },
+    clearInterval() {},
+    AbortSignal,
+    AbortController,
+    URL,
+    fetch: async (path, options) => {
+      if (path === "/api/playback/state")
+        return { ok: true, json: () => poll.promise };
+      calls.push(JSON.parse(options.body).volume);
+      if (calls.length === 1) await pending.promise;
+      return { ok: true, json: async () => ({}) };
+    },
+  };
+  vm.runInNewContext(code, context);
+  const player = context.SpeakerLX.player({
+    stopCastHeartbeat() {},
+    endLoading() {},
+  });
+  tick();
+  const updates = [0.15, 0.2, 0.25, 0.4].map((v) => player.setVolume(v));
+  await flush();
+  assert.equal(player.volume, 0.4);
+  assert.deepEqual(calls, [15]);
+  pending.resolve();
+  await Promise.all(updates);
+  poll.resolve({
+    device: { deviceId: "a" },
+    deviceStatus: { volume: 10 },
+    playbackQueue: { tracks: [], currentIndex: -1 },
+  });
+  await flush();
+  assert.equal(player.volume, 0.4);
+  assert.deepEqual(calls, [15, 40]);
+});

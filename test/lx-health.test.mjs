@@ -493,3 +493,73 @@ test("native lyric, routing, and settings API validate changes and preserve part
   assert.equal((await call("GET", "/sources/check-status")).state, "idle");
   await assert.rejects(call("POST", "/sources/check", { id: "missing" }));
 });
+
+test("manual playback can win with a second verified source before a slow one completes", async (t) => {
+  let cancelled = false;
+  const { lx, store } = await setup(t, async (url, { signal }) => {
+    if (new URL(url).hostname === "slow.example") {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 1600);
+        signal.addEventListener(
+          "abort",
+          () => {
+            cancelled = true;
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true },
+        );
+      });
+    }
+    return new Response(mp3);
+  });
+  const slow = await lx.importScript(
+    script("slow", 'return "https://slow.example/track"'),
+  );
+  const fast = await lx.importScript(
+    script("fast", 'return "https://fast.example/track"'),
+  );
+  const start = performance.now();
+  const result = await lx.resolvePlayback(track);
+  t.diagnostic("resolution ms: " + Math.round(performance.now() - start));
+  assert.equal(result.sourceId, fast.id);
+  assert.equal(cancelled, true);
+  assert.equal(
+    store.snapshot().config.lxSources.find((s) => s.id === slow.id).health?.wy,
+    undefined,
+  );
+});
+test("volume can complete during track resolution and remains ordered per speaker", async (t) => {
+  const { store } = await setup(t);
+  const calls = [];
+  const pending = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const first = Promise.withResolvers();
+  const service = new PlaybackService(
+    store,
+    {
+      async execute(id, command, args) {
+        calls.push(args.volume ?? command);
+        if (args.volume === 25) await first.promise;
+      },
+    },
+    async () => {
+      started.resolve();
+      await pending.promise;
+      return "https://test.example/t.mp3";
+    },
+  );
+  const playing = service.replaceAndPlay("speaker", [track]);
+  await started.promise;
+  const volumes = [25, 45].map((volume) =>
+    service.deviceControl("speaker", "volume", { volume }),
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  const during = [...calls];
+  first.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  pending.resolve();
+  await Promise.all([...volumes, playing]);
+  assert.deepEqual(during, [25]);
+  assert.deepEqual(calls, [25, 45, "play"]);
+});

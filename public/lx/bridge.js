@@ -21,6 +21,10 @@
     catalogConfig = null,
     chain = Promise.resolve(),
     refreshing = null,
+    volumeRevision = 0,
+    volumeSyncAfter = 0,
+    volumePending = null,
+    desiredVolume = null,
     pending = 0,
     dialogGeneration = 0,
     lyricKey = "",
@@ -78,6 +82,10 @@
       credentials: "same-origin",
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...(globalThis.location?.origin &&
+        ["/api/status", "/api/lx/player/play"].includes(path)
+          ? { "x-superai-origin": location.origin }
+          : {}),
         ...globalThis.SuperAILog?.headers(),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -162,6 +170,8 @@
     return refreshing;
   }
   async function readState() {
+    const readRevision = volumeRevision;
+    const readStarted = Date.now();
     try {
       let result = await api("/api/playback/state");
       const voice = result.voicePlayback;
@@ -227,7 +237,12 @@
           result.deviceStatus?.duration ||
           result.currentTrack?.durationSeconds ||
           0;
-        if (typeof result.deviceStatus?.volume === "number")
+        if (
+          !volumePending &&
+          readRevision === volumeRevision &&
+          readStarted >= volumeSyncAfter &&
+          typeof result.deviceStatus?.volume === "number"
+        )
           player.volume = result.deviceStatus.volume / 100;
         player.playbackState =
           result.deviceStatus?.status === 1
@@ -556,18 +571,47 @@
         const mode = modes[(modes.indexOf(store.playMode) + 1) % modes.length];
         return api("/api/playback/mode", "PUT", { mode: modeToNative[mode] });
       });
-    store.setVolume = (value) =>
-      perform(() => {
-        const volume = Math.max(0, Math.min(1, value));
-        if (browserOutput) {
-          store.volume = browserAudio().volume = volume;
-          return;
+
+    // Send the first change immediately, then only the latest slider position.
+    async function sendVolume() {
+      while (desiredVolume) {
+        const target = desiredVolume;
+        desiredVolume = null;
+        if (browserOutput || state?.device?.deviceId !== target.deviceId)
+          continue;
+        try {
+          await api("/api/miot/control", "POST", target);
+          volumeSyncAfter = Date.now() + 2500;
+        } catch (error) {
+          if (
+            !desiredVolume &&
+            !browserOutput &&
+            target.deviceId === state?.device?.deviceId
+          ) {
+            volumeSyncAfter = 0;
+            if (typeof state?.deviceStatus?.volume === "number")
+              store.volume = state.deviceStatus.volume / 100;
+            report(error);
+          }
         }
-        return api("/api/miot/control", "POST", {
-          command: "volume",
-          volume: Math.round(volume * 100),
-        });
-      });
+      }
+      volumePending = null;
+    }
+    store.setVolume = (value) => {
+      const volume = Math.max(0, Math.min(1, value));
+      store.volume = volume;
+      if (browserOutput) {
+        browserAudio().volume = volume;
+        return Promise.resolve();
+      }
+      volumeRevision++;
+      desiredVolume = {
+        deviceId: state?.device?.deviceId,
+        command: "volume",
+        volume: Math.round(volume * 100),
+      };
+      return (volumePending ??= sendVolume());
+    };
     store.seek = (position) => {
       if (browserOutput) {
         if (audio && Number.isFinite(position)) audio.currentTime = position;

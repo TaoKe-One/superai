@@ -246,6 +246,11 @@ test("the default relay learns from an authenticated LAN visit and casts after a
       dataDir,
       speakerRelay: relay,
       fetchImpl: async (_input, options) => {
+        if (String(_input).startsWith("https://tx.example/"))
+          return new Response(
+            Buffer.concat([Buffer.from("ID3"), Buffer.alloc(200)]),
+            { status: 206 },
+          );
         const method = options.body.get("method");
         if (method === "player_get_play_status")
           return Response.json({
@@ -309,6 +314,24 @@ test("the default relay learns from an authenticated LAN visit and casts after a
   const state = async () =>
     JSON.parse(await readFile(join(dataDir, "state.json"), "utf8"));
   assert.equal(Boolean((await state()).config.speakerRelayLanHost), false);
+  assert.equal(
+    await status(server, {
+      host: lan.host,
+      cookie,
+      "x-superai-origin": "http://192.168.2.21:8787",
+    }),
+    200,
+  );
+  assert.equal(Boolean((await state()).config.speakerRelayLanHost), false);
+  assert.equal(
+    await status(server, {
+      host: lan.host,
+      cookie,
+      "x-superai-origin": "http://192.168.2.20:8787",
+    }),
+    200,
+  );
+  assert.equal((await state()).config.speakerRelayLanHost, "192.168.2.20");
   assert.equal(await status(server, { ...lan, cookie }), 200);
   assert.equal((await state()).config.speakerRelayLanHost, "192.168.2.20");
 
@@ -348,5 +371,60 @@ test("the default relay learns from an authenticated LAN visit and casts after a
   });
   assert.equal(response.status, 302);
   assert.equal(response.headers.get("location"), signed);
+  // A direct player POST on a new host must correct a stale saved LAN IP
+  // before the first cast, even if the browser omits Referer.
+  const authCookie = login.headers.get("set-cookie").split(";", 1)[0];
+  const imported = await fetch(base(restarted) + "/api/lx/sources/import", {
+    method: "POST",
+    headers: { cookie: authCookie },
+    body: JSON.stringify({
+      script:
+        '/** @name Fixture */\nlx.send("inited",{sources:{tx:{actions:["musicUrl"],qualitys:["128k"]}}});lx.on("request",()=>"https://tx.example/opaque");',
+    }),
+  });
+  assert.equal(imported.status, 200, await imported.text());
+  const post = (origin) =>
+    new Promise((resolve, reject) => {
+      const req = request(
+        {
+          hostname: "127.0.0.1",
+          port: restarted.address().port,
+          path: "/api/lx/player/play",
+          method: "POST",
+          headers: { host: "192.168.2.21:8787", origin, cookie: authCookie },
+        },
+        (res) => {
+          res.resume();
+          res.on("end", () => resolve(res.statusCode));
+        },
+      );
+      req.on("error", reject);
+      req.end(
+        JSON.stringify({
+          tracks: [
+            { source: "tx", songmid: "test", name: "Song", singer: "Artist" },
+          ],
+        }),
+      );
+    });
+  assert.equal(await post("http://192.168.2.21:8787"), 200);
+  assert.equal(selected.length, 2);
+  const opaque = new URL(selected[1]);
+  assert.equal(opaque.host, "192.168.2.21:" + relayPort);
+  opaque.hostname = "127.0.0.1";
+  const redirect = await fetch(opaque, {
+    redirect: "manual",
+    headers: { range: "bytes=0-" },
+  });
+  assert.equal(redirect.status, 302);
+  assert.equal(redirect.headers.get("location"), "https://tx.example/opaque");
   await restarted.flushLogs();
+  const logs = await readFile(join(dataDir, "runtime.log"), "utf8");
+  assert.match(logs, /speaker_relay[.]issued/);
+  assert.match(logs, /speaker_relay[.]get .*"range":true/);
+  assert.ok(
+    !logs.includes("vkey") &&
+      !logs.includes(opaque.pathname) &&
+      !logs.includes("tx.example"),
+  );
 });

@@ -189,6 +189,41 @@ export class JsonStore {
     return this.state.config.speakerRelayLanHost;
   }
 
+  // Queue validation runs once per track. Never copy the queue, source
+  // scripts and library indexes just to check a mode or a device.
+  get musicMode() {
+    return this.state.config.musicServices.mode;
+  }
+  enabledLibrary(id: string) {
+    return structuredClone(
+      this.state.config.musicServices.libraries.find(
+        (l) => l.id === id && l.enabled,
+      ),
+    );
+  }
+  get xiaomiCredentials() {
+    return structuredClone(this.state.config.xiaomi);
+  }
+  get selectedDeviceId() {
+    return this.state.config.selectedDeviceId;
+  }
+  device(id: string) {
+    return structuredClone(
+      this.state.config.devices.find((d) => d.deviceId === id),
+    );
+  }
+  lxSourceEnabled(id: string, platform: string, allowDisabled = false) {
+    const current = this.state.config.lxSources.find((s) => s.id === id);
+    return Boolean(
+      current &&
+      (allowDisabled ||
+        (current.enabled && current.routing?.[platform]?.enabled !== false)),
+    );
+  }
+  get lxQualitySettings() {
+    const { lxQuality, lxQualityFallback } = this.state.config;
+    return { lxQuality, lxQualityFallback };
+  }
   snapshot(): StoredState {
     return structuredClone(this.state);
   }

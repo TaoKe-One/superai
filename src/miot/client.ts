@@ -74,7 +74,10 @@ export interface PlaybackStatus {
 export class MiotClient {
   private readonly store: JsonStore;
   private readonly fetchImpl: typeof fetch;
-  private readonly playbackUrl?: (url: string) => string | undefined;
+  private readonly playbackUrl?: (
+    url: string,
+    force: boolean,
+  ) => string | undefined;
   private readonly logins = new Map<string, LoginSession>();
   private readonly playbackStatusCache = new Map<
     string,
@@ -95,7 +98,7 @@ export class MiotClient {
   constructor(
     store: JsonStore,
     fetchImpl: typeof fetch = fetch,
-    playbackUrl?: (url: string) => string | undefined,
+    playbackUrl?: (url: string, force: boolean) => string | undefined,
     useMiotSpeech = fetchImpl === fetch,
   ) {
     this.store = store;
@@ -639,7 +642,7 @@ export class MiotClient {
       | "play"
       | "tts"
       | "volume",
-    args: { url?: string; text?: string; volume?: number },
+    args: { url?: string; text?: string; volume?: number; platform?: string },
     signal?: AbortSignal,
     isCurrent?: () => boolean,
   ): Promise<unknown> {
@@ -672,13 +675,17 @@ export class MiotClient {
         } catch {
           throw new Error("播放地址必须是有效的 HTTP 或 HTTPS URL");
         }
-        const device = this.store
-          .snapshot()
-          .config.devices.find((item) => item.deviceId === deviceId);
+        const device = this.store.device(deviceId);
         calls = [
           musicPlaybackRequest(
             device?.hardware || device?.model || "",
-            this.playbackUrl?.(args.url) ?? args.url,
+            this.playbackUrl?.(
+              args.url,
+              args.platform === "tx" &&
+                (device?.hardware || device?.model || "")
+                  .trim()
+                  .toUpperCase() === "L05C",
+            ) ?? args.url,
           ),
         ];
         break;
@@ -831,7 +838,7 @@ export class MiotClient {
   private async getCredentials(
     forceRefresh = false,
   ): Promise<XiaomiCredentials> {
-    const saved = this.store.snapshot().config.xiaomi;
+    const saved = this.store.xiaomiCredentials;
     if (!saved) throw new Error("请先连接小米账号");
     const passToken = this.store.decrypt(saved.passToken);
     const cUserId = saved.cUserId ? this.store.decrypt(saved.cUserId) : "";

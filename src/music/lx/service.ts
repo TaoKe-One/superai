@@ -206,6 +206,7 @@ export class LxMusicService {
     failures: ResolutionAttempt[],
     timeoutMs: number,
     outerSignal?: AbortSignal,
+    staggerMs = 0,
   ) {
     // Give each eligible platform a slot before trying additional scripts.
     const pending = candidates.sort((a, b) => a.rank - b.rank).values();
@@ -221,7 +222,9 @@ export class LxMusicService {
       timeout,
       ...(outerSignal ? [outerSignal] : []),
     ]);
-    const probe = async () => {
+    const probe = async (slot: number) => {
+      if (staggerMs && slot)
+        await delay(staggerMs * slot, undefined, { signal });
       for (const { track, index, source } of pending) {
         signal.throwIfAborted();
         const attempts: ResolutionAttempt[] = [];
@@ -249,7 +252,10 @@ export class LxMusicService {
 
     try {
       const winner = await Promise.any(
-        Array.from({ length: Math.min(concurrency, candidates.length) }, probe),
+        Array.from(
+          { length: Math.min(concurrency, candidates.length) },
+          (_, slot) => probe(slot),
+        ),
       );
       outerSignal?.throwIfAborted();
       const resolution: PlaybackResolution = {
@@ -329,6 +335,44 @@ export class LxMusicService {
       );
     const deadline = Date.now() + PLAYBACK_TIMEOUT_MS;
     const attempts: ResolutionAttempt[] = [];
+    // Preserve explicit priority and cooldown tiers. Let the best-ranked
+    // source start alone; a slow probe must not monopolize its tier.
+    if (verifyAudio && sources.length > 1) {
+      const now = Date.now();
+      const tier = (s: LxSource) =>
+        [
+          (s.health?.[platform]?.cooldownUntil ?? 0) > now,
+          s.routing?.[platform]?.priority ?? 50,
+        ].join(":");
+      for (let start = 0; start < sources.length;) {
+        signal?.throwIfAborted();
+        const remaining = deadline - Date.now();
+        if (remaining < 200) break;
+        let end = start + 1;
+        while (
+          end < sources.length &&
+          tier(sources[end]) === tier(sources[start])
+        )
+          end++;
+        try {
+          const result = await this.raceSongSources(
+            sources
+              .slice(start, end)
+              .map((source, rank) => ({ source, track, index: 0, rank })),
+            attempts,
+            remaining,
+            signal,
+            300,
+          );
+          return result.resolution;
+        } catch (error) {
+          signal?.throwIfAborted();
+          if (!(error instanceof LxResolutionError)) throw error;
+        }
+        start = end;
+      }
+      throw new LxResolutionError(attempts);
+    }
     for (const source of sources) {
       signal?.throwIfAborted();
       if (deadline - Date.now() < 200) break;
@@ -364,7 +408,7 @@ export class LxMusicService {
     waitForRuntime = false,
   ) {
     const { platform, songInfo } = track.lx!;
-    const config = this.store.snapshot().config;
+    const config = this.store.lxQualitySettings;
     const supported = source.sources[platform].qualitys;
     const order = ["flac24bit", "flac", "320k", "128k"];
     const wanted = track.quality ?? config.lxQuality;
@@ -380,13 +424,8 @@ export class LxMusicService {
       lastQuality = qualities[0] ?? "";
     for (const quality of qualities) {
       if (signal?.aborted) throw new Error("音源检测已取消");
-      const current = this.store
-        .snapshot()
-        .config.lxSources.find((s) => s.id === source.id);
       if (
-        !current ||
-        (!checkingDisabledSource &&
-          (!current.enabled || current.routing?.[platform]?.enabled === false))
+        !this.store.lxSourceEnabled(source.id, platform, checkingDisabledSource)
       )
         throw new LxResolutionError([...attempts]);
       const remaining = deadline - Date.now();
@@ -421,14 +460,12 @@ export class LxMusicService {
           );
           if (signal?.aborted) throw new Error("音源检测已取消");
         }
-        const current = this.store
-          .snapshot()
-          .config.lxSources.find((s) => s.id === source.id);
         if (
-          !current ||
-          (!checkingDisabledSource &&
-            (!current.enabled ||
-              current.routing?.[platform]?.enabled === false))
+          !this.store.lxSourceEnabled(
+            source.id,
+            platform,
+            checkingDisabledSource,
+          )
         )
           throw new Error("音源设置已变化");
         if (verifyAudio)
