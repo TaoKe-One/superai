@@ -49,9 +49,19 @@ const song = {
 };
 const sr = (value) =>
   json({ "subsonic-response": { status: "ok", version: "1.16.1", ...value } });
+const runningServers = new Map();
 async function storeFor(t, type = "subsonic") {
   const directory = await mkdtemp(join(tmpdir(), "speaker-services-test-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.after(async () => {
+    const server = runningServers.get(directory);
+    if (server) {
+      runningServers.delete(directory);
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      await server.flushLogs();
+    }
+    await rm(directory, { recursive: true, force: true });
+  });
   const store = new JsonStore(directory);
   await store.init();
   await store.update((s) => {
@@ -67,13 +77,10 @@ async function storeFor(t, type = "subsonic") {
   });
   return { store, directory };
 }
-async function serve(t, directory, fetchImpl) {
+async function serve(directory, fetchImpl) {
   const server = await createAppServer({ dataDir: directory, fetchImpl });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  t.after(() => {
-    server.closeAllConnections();
-    return new Promise((r) => server.close(r));
-  });
+  runningServers.set(directory, server);
   const origin = "http://127.0.0.1:" + server.address().port;
   const setup = await fetch(origin + "/api/setup", {
     method: "POST",
@@ -143,7 +150,7 @@ test("Subsonic signs each request, paginates and uses playlist/lyrics endpoints 
 test("private artist search is paged and large discographies only fetch the requested track page", async (t) => {
   const { directory } = await storeFor(t);
   const fetched = [];
-  const api = await serve(t, directory, async (input) => {
+  const api = await serve(directory, async (input) => {
     const url = new URL(input);
     const method = url.pathname.split("/").at(-1);
     if (method === "getArtists")
@@ -383,7 +390,7 @@ test("private mode blocks LX search, health checks and replay of saved online tr
   const music = new MusicServices(store, fetchImpl);
   const result = await music.search({ title: "晴天" });
   assert.equal(result.tracks[0].sourceId, "library:home");
-  const api = await serve(t, directory, fetchImpl);
+  const api = await serve(directory, fetchImpl);
   const before = upstream;
   for (const path of [
     "/api/lx/catalog",
@@ -432,7 +439,7 @@ test("private mode blocks LX search, health checks and replay of saved online tr
 
 test("private songs round-trip through the LX playlist and queue APIs", async (t) => {
   const { directory } = await storeFor(t);
-  const api = await serve(t, directory, async () =>
+  const api = await serve(directory, async () =>
     sr({ searchResult3: { song: [song] } }),
   );
   const track = {
@@ -549,7 +556,7 @@ test("private media grants support authenticated Range, HEAD, expiry and revocat
   assert.equal(resolved.url.includes("private-password"), false);
   assert.equal(resolved.url.includes("test-user"), false);
   assert.equal(new URL(resolved.url).search, "");
-  const api = await serve(t, directory, fetchImpl),
+  const api = await serve(directory, fetchImpl),
     path = new URL(resolved.url).pathname;
   const r = await fetch(api.origin + path, { headers: { range: "bytes=4-9" } });
   assert.equal(r.status, 206);
@@ -831,7 +838,7 @@ test("Qwen Responses extracts action.sources and DeepSeek only enables adapted s
 
 test("AI endpoints require admin and switching saved provider clears the previous key", async (t) => {
   const { directory } = await storeFor(t);
-  const api = await serve(t, directory, async (input) =>
+  const api = await serve(directory, async (input) =>
     String(input).endsWith("/models")
       ? json({ data: [{ id: "available" }] })
       : json({
@@ -893,7 +900,7 @@ test("built-in MiniMax lists models, tests a draft, and answers with the saved c
     json({
       choices: [{ message: { reasoning_content: "内部思考", content } }],
     });
-  const api = await serve(t, directory, async (input, opts) => {
+  const api = await serve(directory, async (input, opts) => {
     const url = new URL(input);
     if (url.hostname === "api.tavily.com") {
       assert.equal(JSON.parse(opts.body).api_key, "fixture-search");
@@ -1191,7 +1198,7 @@ test("WebDAV native media gateway actually transcodes FLAC, handles HEAD, and re
     artist: "测试",
   };
   const resolved = await music.resolvePlayback(track),
-    api = await serve(t, directory, fetchImpl),
+    api = await serve(directory, fetchImpl),
     path = new URL(resolved.url).pathname;
   const r = await fetch(api.origin + path, { headers: { range: "bytes=2-4" } });
   assert.equal(r.status, 200);
