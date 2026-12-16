@@ -550,7 +550,7 @@ async function onlineSongSetup(
   return { store, lx, fetchImpl, searched, probes };
 }
 
-test("a failed catalog recording falls back to the same recording using the other catalog's song ID", async (t) => {
+test("L05C uses compatible audio for both the original recording and the fallback catalog song ID", async (t) => {
   const { store, fetchImpl, searched, probes } = await onlineSongSetup(t, {
     qualities: ["flac24bit", "flac", "320k"],
   });
@@ -583,7 +583,7 @@ test("a failed catalog recording falls back to the same recording using the othe
       item.ok,
     ]),
     [
-      ["wy", "flac24bit", false],
+      ["wy", "320k", false],
       ["tx", "320k", true],
     ],
   );

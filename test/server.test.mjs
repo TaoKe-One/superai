@@ -1092,8 +1092,15 @@ test("L05C playback APIs preserve the queue on rejection and replay saved songs 
   ]);
 });
 
-test("QQ casts use L05C compatible quality without changing browser or other speaker quality", async (t) => {
-  const dataDir = await mkdtemp(join(tmpdir(), "superai-qq-quality-"));
+for (const platform of ["wy", "tx", "kg", "kw", "mg"]) {
+  test(`${platform} casts use L05C compatible quality without changing browser or other speaker quality`, (t) =>
+    checkSpeakerQuality(t, platform));
+  test(`${platform} cast converts the same FLAC when MP3 tiers fail and the speaker can read the local MP3 in ranges`, (t) =>
+    checkSpeakerConversion(t, platform));
+}
+
+async function checkSpeakerQuality(t, platform) {
+  const dataDir = await mkdtemp(join(tmpdir(), "superai-lx-quality-"));
   const store = new JsonStore(dataDir);
   await store.init();
   await store.update(({ config }) => {
@@ -1163,7 +1170,7 @@ test("QQ casts use L05C compatible quality without changing browser or other spe
       script:
         'lx.send("inited",' +
         JSON.stringify({
-          sources: { tx: { actions: ["musicUrl"], qualitys } },
+          sources: { [platform]: { actions: ["musicUrl"], qualitys } },
         }) +
         '); lx.on("request", ({info}) => "https://audio.example/' +
         name +
@@ -1179,13 +1186,13 @@ test("QQ casts use L05C compatible quality without changing browser or other spe
   const incompatible = await importSource("hires-only", ["flac24bit"]);
   await api("/sources/routing", "PUT", {
     id: incompatible,
-    platform: "tx",
+    platform,
     enabled: true,
     priority: 90,
   });
   await importSource("mixed", ["flac24bit", "flac", "320k", "128k"]);
   const raw = {
-    source: "tx",
+    source: platform,
     songmid: "fixture",
     name: "song",
     singer: "artist",
@@ -1199,7 +1206,7 @@ test("QQ casts use L05C compatible quality without changing browser or other spe
   assert.equal(
     (await api("/sources", "GET")).body.find(
       (source) => source.id === incompatible,
-    ).health?.tx,
+    ).health?.[platform],
     undefined,
   );
 
@@ -1235,9 +1242,9 @@ test("QQ casts use L05C compatible quality without changing browser or other spe
     ["play", "https://audio.example/mixed/320k"],
     ["play", "https://audio.example/mixed/128k?fail"],
   ]);
-});
+}
 
-test("QQ cast converts the same FLAC when MP3 tiers fail and the speaker can read the local MP3 in ranges", async (t) => {
+async function checkSpeakerConversion(t, platform) {
   const ffmpeg = process.env.FFMPEG_PATH || "ffmpeg";
   const flac = execFileSync(ffmpeg, [
     "-loglevel",
@@ -1252,7 +1259,7 @@ test("QQ cast converts the same FLAC when MP3 tiers fail and the speaker can rea
     "flac",
     "pipe:1",
   ]);
-  const dataDir = await mkdtemp(join(tmpdir(), "superai-qq-transcode-"));
+  const dataDir = await mkdtemp(join(tmpdir(), "superai-lx-transcode-"));
   const relay = await new SpeakerUrlRelay({
     host: "127.0.0.1",
     port: 0,
@@ -1379,12 +1386,12 @@ test("QQ cast converts the same FLAC when MP3 tiers fail and the speaker can rea
   const api = (path, method, body) =>
     requestApp(server, "/api/lx" + path, method, body, cookie);
   const imported = await api("/sources/import", "POST", {
-    script: `lx.send("inited", { sources: { tx: { actions: ["musicUrl"], qualitys: ["flac", "320k"] } } });
+    script: `lx.send("inited", { sources: { ${platform}: { actions: ["musicUrl"], qualitys: ["flac", "320k"] } } });
        lx.on("request", ({info}) => "https://audio.example/" + info.musicInfo.songmid + "/" + info.type + "?key=a%2Bb");`,
   });
   assert.equal(imported.status, 200);
   const raw = {
-    source: "tx",
+    source: platform,
     songmid: "same-recording",
     name: "同一首歌",
     singer: "歌手",
@@ -1413,7 +1420,7 @@ test("QQ cast converts the same FLAC when MP3 tiers fail and the speaker can rea
       ["/same-recording/flac", false],
     ]).flat(),
   );
-});
+}
 
 test("assistant history is bounded before sending it to the model", async (t) => {
   const dataDir = await mkdtemp(

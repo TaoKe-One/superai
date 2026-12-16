@@ -1,4 +1,4 @@
-import { usesL05cQqCompatibility } from "../../miot/playback.ts";
+import { usesL05cAudioCompatibility } from "../../miot/playback.ts";
 import { libraryRef } from "../library/config.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -211,7 +211,7 @@ export class LxMusicService {
     const attempts = [...nativeError.attempts];
     let tried = false;
     for (const [index, track] of tracks.entries()) {
-      if (!usesL05cQqCompatibility(hardware, track.lx?.platform)) continue;
+      if (!usesL05cAudioCompatibility(hardware, track.lx?.platform)) continue;
       if (budget.aborted) break;
       tried = true;
       try {
@@ -239,7 +239,7 @@ export class LxMusicService {
     if (!tried) throw nativeError;
     throw new LxResolutionError(
       attempts,
-      "未找到可用的 QQ 音频，或未能生成小爱音箱兼容的 MP3，请检查音源和音箱转跳配置",
+      "未找到可用的音频，或未能生成小爱音箱兼容的 MP3，请检查音源和音箱转跳配置",
     );
   }
   private async resolveFirstNative(
@@ -524,7 +524,7 @@ export class LxMusicService {
   ) {
     const { platform, songInfo } = track.lx!;
     const config = this.store.lxQualitySettings;
-    const preferCompatibleQuality = usesL05cQqCompatibility(
+    const preferCompatibleQuality = usesL05cAudioCompatibility(
       speakerHardware,
       platform,
     );

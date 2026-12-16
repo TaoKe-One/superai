@@ -1,6 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { JsonStore, MiotDevice, StoredState } from "../storage/store.ts";
-import { musicPlaybackRequest, usesL05cQqCompatibility } from "./playback.ts";
+import {
+  musicPlaybackRequest,
+  usesL05cAudioCompatibility,
+} from "./playback.ts";
 import {
   miotSpeechAction,
   miotWakeAction,
@@ -682,7 +685,7 @@ export class MiotClient {
             hardware,
             this.playbackUrl?.(
               args.url,
-              usesL05cQqCompatibility(hardware, args.platform),
+              usesL05cAudioCompatibility(hardware, args.platform),
             ) ?? args.url,
           ),
         ];

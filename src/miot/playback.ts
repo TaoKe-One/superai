@@ -1,3 +1,5 @@
+import { isLxPlatform } from "../music/lx/platforms.ts";
+
 // Adapted from songloft-org/songloft-plugin-miot (Apache-2.0),
 // commit bcf891ff346c2295614645594cd72d0c343eb246, src/mina/{constants,client}.ts.
 // Only the Mina wire protocol is used; there is no plugin/runtime dependency.
@@ -25,8 +27,11 @@ const MUSIC_API_MODELS = new Set([
 ]);
 const MUSIC_AUDIO_ID = "1732418460076477549";
 
-export function usesL05cQqCompatibility(hardware: string, platform?: string) {
-  return platform === "tx" && hardware.trim().toUpperCase() === "L05C";
+export function usesL05cAudioCompatibility(
+  hardware: string,
+  platform?: string,
+) {
+  return isLxPlatform(platform) && hardware.trim().toUpperCase() === "L05C";
 }
 
 export function musicPlaybackRequest(hardware: string, url: string) {
