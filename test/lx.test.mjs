@@ -423,10 +423,14 @@ test("official Kuwo catalog normalizes pages without sharing concurrent search s
 });
 
 test("the login, admin and player pages share the public SuperAI icon", async (t) => {
-  const { dir } = await setup(t);
+  const dir = await mkdtemp(join(tmpdir(), "speaker-lx-http-test-"));
   const server = await createAppServer({ dataDir: dir });
+  t.after(async () => {
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+    await server.flushLogs();
+    await rm(dir, { recursive: true, force: true });
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => server.close(resolve)));
   const base = "http://127.0.0.1:" + server.address().port;
   const home = await (await fetch(base + "/")).text();
   const player = await (await fetch(base + "/lx/")).text();
@@ -448,10 +452,14 @@ test("the login, admin and player pages share the public SuperAI icon", async (t
 });
 
 test("native LX routes require authentication and do not expose source scripts", async (t) => {
-  const { dir } = await setup(t);
+  const dir = await mkdtemp(join(tmpdir(), "speaker-lx-http-test-"));
   const server = await createAppServer({ dataDir: dir });
+  t.after(async () => {
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+    await server.flushLogs();
+    await rm(dir, { recursive: true, force: true });
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => server.close(resolve)));
   const base = "http://127.0.0.1:" + server.address().port;
   assert.equal((await fetch(base + "/api/lx/sources")).status, 401);
   for (const [path, method] of [
