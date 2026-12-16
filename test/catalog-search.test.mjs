@@ -239,3 +239,127 @@ test("slow NetEase metadata is cancelled within two seconds and retains search I
   assert.ok(detailSignal.aborted);
   assert.ok(Date.now() - started < 3000);
 });
+
+test("Kuwo recovers a transient empty search page without losing rank, ID or quality", async () => {
+  const requests = [];
+  const catalog = new LxCatalog(async (url) => {
+    requests.push(new URL(url));
+    if (requests.length === 1)
+      return Response.json({ TOTAL: "0", SHOW: "0", abslist: [] });
+    return Response.json({
+      TOTAL: "61",
+      SHOW: "1",
+      PN: "2",
+      abslist: [
+        {
+          MUSICRID: "MUSIC_88",
+          SONGNAME: "Song",
+          ARTIST: "Singer",
+          DURATION: "269",
+          N_MINFO: "level:exhigh,bitrate:320,format:mp3,size:8.2Mb",
+        },
+      ],
+    });
+  });
+  const page = await catalog.search("kw", "Singer & Song", 3);
+  assert.equal(page.list[0]?.songmid, "88");
+  assert.equal(page.list[0]._types["320k"].size, "8.2MB");
+  assert.equal(page.has_more, false);
+  assert.equal(requests.length, 2);
+  for (const url of requests) {
+    assert.equal(url.protocol, "https:");
+    assert.equal(url.searchParams.get("all"), "Singer & Song");
+    assert.equal(url.searchParams.get("pn"), "2");
+    assert.equal(url.searchParams.get("rn"), "30");
+    assert.equal(url.searchParams.has("uid"), false);
+  }
+});
+
+test("Kuwo bounds retries for real empty results and rejects malformed responses", async () => {
+  let calls = 0;
+  const catalog = new LxCatalog(async () => {
+    calls++;
+    return Response.json({ TOTAL: "0", SHOW: "0", abslist: [] });
+  });
+  assert.deepEqual((await catalog.search("kw", "No match")).list, []);
+  assert.equal(calls, 2);
+  const invalid = new LxCatalog(async () =>
+    Response.json({ TOTAL: "50", SHOW: "9" }),
+  );
+  await assert.rejects(invalid.search("kw", "Song"), /酷我/);
+});
+
+test("KuGou retries a missing page even when the total remains positive", async () => {
+  let calls = 0;
+  const catalog = new LxCatalog(async (url) => {
+    calls++;
+    assert.equal(new URL(url).searchParams.get("page"), "3");
+    return Response.json({
+      error_code: 0,
+      data: {
+        total: 61,
+        lists:
+          calls === 1
+            ? []
+            : [
+                {
+                  Audioid: 9,
+                  FileHash: "kg-hash",
+                  OriSongName: "Song",
+                  Singers: [{ name: "Singer" }],
+                  Duration: 180,
+                  FileSize: 512,
+                  HQFileSize: 0,
+                  SQFileSize: 0,
+                  ResFileSize: 0,
+                  Grp: [],
+                },
+              ],
+      },
+    });
+  });
+  const page = await catalog.search("kg", "Song", 3);
+  assert.equal(page.list[0]?.hash, "kg-hash");
+  assert.equal(calls, 2);
+});
+
+test("successful KuGou pages can be reused for queue assembly without mixing search terms or exposing mutations", async () => {
+  const calls = [];
+  const c = new LxCatalog(async (input) => {
+    const url = new URL(input);
+    const term = url.searchParams.get("keyword");
+    const page = url.searchParams.get("page");
+    calls.push([term, page]);
+    return Response.json({
+      error_code: 0,
+      data: {
+        total: 90,
+        lists: [
+          {
+            Audioid: 9,
+            FileHash: "hash",
+            OriSongName: term,
+            Singers: [{ name: "Singer" }],
+            Duration: 180,
+            FileSize: 512,
+            HQFileSize: 0,
+            SQFileSize: 0,
+            ResFileSize: 0,
+            Grp: [],
+          },
+        ],
+      },
+    });
+  });
+  const result = await c.search("kg", "First");
+  result.list[0].name = "changed";
+  assert.equal((await c.search("kg", "First")).list[0].name, "First");
+  await assert.rejects(c.search("kg", "First", 1, "song", AbortSignal.abort()));
+  await c.search("kg", "First", 2);
+  await c.search("kg", "Second");
+  assert.deepEqual(calls, [
+    ["First", "1"],
+    ["First", "2"],
+    ["Second", "1"],
+  ]);
+});

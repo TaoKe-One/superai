@@ -126,6 +126,11 @@
     const seenPages = new Set();
     const controller = new AbortController();
     const active = AbortSignal.any([signal, controller.signal]);
+    // Kuwo and KuGou can reject sustained bursts even when individual pages work.
+    const paceSearch =
+      path === "/api/lx/catalog" &&
+      ["kw", "kg"].includes(request.source_id) &&
+      request.operation === "search";
     let knownPages;
     const loadPage = async (page) => {
       let result = await api(path, "POST", { ...request, page }, active);
@@ -170,7 +175,11 @@
         // Known totals allow bounded parallel reads. Preserve page order and
         // validate the complete result before replacing the current queue.
         const remaining = knownPages ? knownPages - page + 1 : 1;
-        const count = Math.max(1, Math.min(4, remaining));
+        const count = Math.max(1, Math.min(paceSearch ? 2 : 4, remaining));
+        if (paceSearch && page > 2) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          active.throwIfAborted();
+        }
         const batch = await Promise.all(
           Array.from({ length: count }, (_, offset) => loadPage(page + offset)),
         );

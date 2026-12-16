@@ -1,4 +1,5 @@
-import { abortable, currentLxSignal, httpFetch } from "./http.ts";
+import { setTimeout as delay } from "node:timers/promises";
+import { currentLxSignal, httpFetch } from "./http.ts";
 import { weapi } from "../../../vendor/lx-music/musicSdk/wy/utils/crypto.js";
 import { formatPlayTime, sizeFormate } from "../../../vendor/lx-music/index.js";
 
@@ -173,6 +174,48 @@ export async function wyPlaylistSearch(
     page,
   };
 }
+function waitForSearchRetry() {
+  return delay(450, undefined, { signal: currentLxSignal() });
+}
+
+export async function kwSongSearch(
+  this: { handleResult: (data: unknown[]) => unknown[] | null },
+  keyword: string,
+  page = 1,
+  limit = 30,
+) {
+  const url = `https://search.kuwo.cn/r.s?client=kt&all=${encodeURIComponent(keyword)}&pn=${page - 1}&rn=${limit}&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&vermerge=1&mobi=1&issubtitle=1`;
+  for (let attempt = 0; ; attempt++) {
+    const { statusCode, body } = await httpFetch(url, {
+      headers: { "User-Agent": "Mozilla/5.0", Referer: "https://www.kuwo.cn/" },
+    }).promise;
+    const total = Number(body?.TOTAL);
+    const rows = body?.abslist ?? (total === 0 ? [] : null);
+    if (
+      statusCode !== 200 ||
+      !Number.isSafeInteger(total) ||
+      total < 0 ||
+      !Array.isArray(rows) ||
+      (body?.PN != null && Number(body.PN) !== page - 1)
+    )
+      throw new Error("酷我搜索返回数据异常，请重试");
+    const list = this.handleResult(rows);
+    if (attempt === 0 && !list?.length) {
+      await waitForSearchRetry();
+      continue;
+    }
+    if (!list || (!list.length && (page - 1) * limit < total))
+      throw new Error("酷我搜索返回不完整，请重试");
+    return {
+      list,
+      total,
+      limit,
+      source: "kw",
+      allPage: Math.ceil(total / limit),
+    };
+  }
+}
+
 export async function kgMusicSearch(
   keyword: string,
   page: number,
@@ -181,27 +224,26 @@ export async function kgMusicSearch(
   for (let attempt = 0; ; attempt++) {
     const { body, statusCode } = await httpFetch(
       `https://songsearch.kugou.com/song_search_v2?platform=${attempt === 0 ? "AndroidFilter" : "WebFilter"}&iscorrection=1&keyword=${encodeURIComponent(keyword)}&hifiquality=0&pagesize=${limit}&PrivilegeFilter=0&page=${page}`,
+      {
+        headers: {
+          "User-Agent": "Mozilla/5.0",
+          Referer: "https://www.kugou.com/",
+        },
+      },
     ).promise;
     if (
       statusCode !== 200 ||
       body?.error_code !== 0 ||
-      !Array.isArray(body.data?.lists)
+      !Array.isArray(body.data?.lists) ||
+      !Number.isSafeInteger(Number(body.data.total)) ||
+      Number(body.data.total) < 0
     ) {
       throw new Error(
         `酷狗搜索暂不可用（HTTP ${statusCode}，业务码 ${body?.error_code ?? "未知"}）`,
       );
     }
-    if (
-      attempt === 0 &&
-      !body.data.lists.length &&
-      Number(body.data.total) === 0
-    ) {
-      const signal = currentLxSignal();
-      if (signal)
-        await abortable(
-          new Promise((resolve) => setTimeout(resolve, 120)),
-          signal,
-        );
+    if (attempt === 0 && !body.data.lists.length) {
+      await waitForSearchRetry();
       continue;
     }
     return body;

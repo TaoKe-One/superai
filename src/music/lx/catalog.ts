@@ -1,7 +1,12 @@
 import kwSearch from "../../../vendor/lx-music/musicSdk/kw/musicSearch.js";
 import kgSearch from "../../../vendor/lx-music/musicSdk/kg/musicSearch.js";
 import txSearch from "../../../vendor/lx-music/musicSdk/tx/musicSearch.js";
-import { wySongSearch, wyPlaylistSearch, kgMusicSearch } from "./search.ts";
+import {
+  wySongSearch,
+  wyPlaylistSearch,
+  kgMusicSearch,
+  kwSongSearch,
+} from "./search.ts";
 import mgSearch from "../../../vendor/lx-music/musicSdk/mg/musicSearch.js";
 import kwList from "../../../vendor/lx-music/musicSdk/kw/songList.js";
 import kgList from "../../../vendor/lx-music/musicSdk/kg/songList.js";
@@ -28,7 +33,12 @@ import { withLxHttp, abortable } from "./http.ts";
 import { isLxPlatform, type LxPlatform } from "./platforms.ts";
 export { PLATFORMS, type LxPlatform } from "./platforms.ts";
 const modules: Record<string, Record<string, any>> = {
-  kw: { search: kwSearch, list: kwList, hot: kwHot, board: kwBoard },
+  kw: {
+    search: { ...kwSearch, search: kwSongSearch },
+    list: kwList,
+    hot: kwHot,
+    board: kwBoard,
+  },
   kg: {
     search: { ...kgSearch, musicSearch: kgMusicSearch },
     list: kgList,
@@ -57,6 +67,9 @@ export function lxPlatform(raw: unknown): LxPlatform {
 }
 export class LxCatalog {
   private fetchImpl?: typeof fetch;
+  // Queue assembly reads the same pages the user just browsed. Cache only
+  // successful public catalog results, never source playback URLs.
+  private searchPages = new Map<string, { expires: number; page: any }>();
   constructor(fetchImpl?: typeof fetch) {
     this.fetchImpl = fetchImpl;
   }
@@ -163,6 +176,16 @@ export class LxCatalog {
   ) {
     if (!["song", "songlist", "playlist"].includes(type))
       throw new Error("请按歌曲名称或歌手关键词搜索；专辑目录暂不支持");
+    signal?.throwIfAborted();
+    const cacheKey =
+      type === "song" && (platform === "kw" || platform === "kg")
+        ? JSON.stringify([platform, keyword, page])
+        : undefined;
+    if (cacheKey) {
+      const hit = this.searchPages.get(cacheKey);
+      if (hit && hit.expires > Date.now()) return structuredClone(hit.page);
+      this.searchPages.delete(cacheKey);
+    }
     const result = await this.request(
       platform,
       type === "songlist" || type === "playlist" ? "list" : "search",
@@ -171,7 +194,7 @@ export class LxCatalog {
       signal,
     );
     const list = Array.isArray(result?.list) ? result.list : [];
-    return {
+    const output = {
       ...result,
       list: list.slice(0, 200),
       page,
@@ -180,5 +203,16 @@ export class LxCatalog {
       has_more:
         result.has_more ?? page * (result.limit ?? 30) < (result.total ?? 0),
     };
+    signal?.throwIfAborted();
+    if (cacheKey && output.list.length) {
+      const oldest = this.searchPages.keys().next().value;
+      if (this.searchPages.size >= 64 && oldest !== undefined)
+        this.searchPages.delete(oldest);
+      this.searchPages.set(cacheKey, {
+        expires: Date.now() + 60_000,
+        page: structuredClone(output),
+      });
+    }
+    return output;
   }
 }

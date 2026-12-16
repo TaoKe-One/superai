@@ -125,9 +125,9 @@ for (const expected of ["alternate", "rejected", "cancelled"]) {
     }
   });
 }
-async function setup(t) {
+async function setup(t, { cleanup = true } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "speaker-queue-playlist-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  if (cleanup) t.after(() => rm(dir, { recursive: true, force: true }));
   const store = new JsonStore(dir);
   await store.init();
   await store.update((s) => {
@@ -393,7 +393,16 @@ test("playlist cancellation never publishes a partial page or a successful voice
 });
 
 test("HTTP playback routes accept a large playlist and append beyond 100", async (t) => {
-  const { store, dir } = await setup(t);
+  const { store, dir } = await setup(t, { cleanup: false });
+  let server;
+  t.after(async () => {
+    if (server) {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      await server.flushLogs();
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
   await store.update((s) => {
     s.config.xiaomi = {
       userId: "fixture",
@@ -403,7 +412,7 @@ test("HTTP playback routes accept a large playlist and append beyond 100", async
     };
   });
   const sent = [];
-  const server = await createAppServer({
+  server = await createAppServer({
     dataDir: dir,
     fetchImpl: async (input, options) => {
       if (options?.body?.get("method") === "player_play_url")
@@ -412,10 +421,6 @@ test("HTTP playback routes accept a large playlist and append beyond 100", async
     },
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  t.after(() => {
-    server.closeAllConnections();
-    return new Promise((r) => server.close(r));
-  });
   const origin = "http://127.0.0.1:" + server.address().port;
   const adminResponse = await fetch(origin + "/api/setup", {
     method: "POST",

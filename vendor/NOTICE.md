@@ -18,9 +18,9 @@ Check out the pinned LX Music Desktop commit and extract the official LX Music f
 node scripts/import-lx.mjs /path/to/lx-music-desktop /path/to/lxmusic.jsplugin
 ```
 
-网易云歌曲及歌单检索、酷狗空页重试在 `src/music/lx/search.ts` 适配，入口位于 `src/music/lx/catalog.ts`。这些文件独立于导入目录，重新导入不会覆盖修复。
+网易云歌曲及歌单检索、酷狗和酷我空页重试在 `src/music/lx/search.ts` 适配，入口位于 `src/music/lx/catalog.ts`。这些文件独立于导入目录，重新导入不会覆盖修复。
 
-NetEase song and playlist searches and KuGou empty-page recovery are maintained in `src/music/lx/search.ts` and connected through `src/music/lx/catalog.ts`. These files are outside the import output and remain intact when catalog assets are regenerated.
+NetEase song and playlist searches and KuGou and Kuwo empty-page recovery are maintained in `src/music/lx/search.ts` and connected through `src/music/lx/catalog.ts`. These files are outside the import output and remain intact when catalog assets are regenerated.
 
 ## VUE-LICENSE
 

@@ -202,7 +202,9 @@ test("paged playback keeps the clicked occurrence and never sends an incomplete 
 });
 
 test("large paged queues load at most four pages together and preserve order and duplicate occurrences", async () => {
-  for (const privateCatalog of [false, true]) {
+  for (const source of ["wy", "private", "kw", "kg"]) {
+    const privateCatalog = source === "private";
+    const paced = ["kw", "kg"].includes(source);
     const elements = new Map(),
       calls = [],
       casts = [];
@@ -225,6 +227,7 @@ test("large paged queues load at most four pages together and preserve order and
         },
       },
       window: { addEventListener() {} },
+      setTimeout,
       setInterval() {},
       clearInterval() {},
       AbortSignal,
@@ -275,18 +278,23 @@ test("large paged queues load at most four pages together and preserve order and
     });
     const load = privateCatalog
       ? (signal) => bridge.privateTracks({ page: 5 }, signal, () => true)
-      : (signal) => bridge.onlineTrackLoader({ page: 5 })(signal, () => true);
+      : (signal) =>
+          bridge.onlineTrackLoader({
+            page: 5,
+            operation: "search",
+            source_id: source,
+          })(signal, () => true);
     const playing = player.playContext(pages[4], 1, load);
     try {
       for (let i = 0; i < 10; i++) await flush();
-      assert.deepEqual(calls, [1, 2, 3, 4, 5]);
-      assert.equal(maximum, 4);
+      assert.deepEqual(calls, paced ? [1, 2, 3] : [1, 2, 3, 4, 5]);
+      assert.equal(maximum, paced ? 2 : 4);
       assert.equal(casts.length, 0);
     } finally {
       release();
     }
     assert.equal(await playing, true);
-    assert.equal(maximum, 4);
+    assert.equal(maximum, paced ? 2 : 4);
     assert.deepEqual(calls, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     assert.deepEqual(
       casts[0].tracks.map((song) => song.id),
