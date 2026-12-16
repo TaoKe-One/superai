@@ -735,19 +735,18 @@
       const result = await perform(async () => {
         const active = audio && !audio.paused && !audio.ended;
         if (browserOutput && active && currentTrack()) {
-          const element = audio;
-          element.pause();
-          try {
-            await api("/api/lx/player/play", "POST", {
+          store.beginLoading("resolving");
+          await api(
+            "/api/lx/player/play",
+            "POST",
+            {
               deviceId: device.device_id,
               tracks: store.playlist,
               index: store.currentIndex,
-            });
-          } catch (error) {
-            if (browserOutput && audio === element)
-              void element.play().catch(() => {});
-            throw error;
-          }
+              handoff: true,
+            },
+            AbortSignal.timeout(60000),
+          );
         } else {
           await api("/api/miot/device", "PUT", { deviceId: device.device_id });
         }

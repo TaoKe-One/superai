@@ -384,6 +384,7 @@ test("temporary detach keeps browser audio until a successful manual or voice ca
   const audioEvents = new Map();
   let voice,
     failCast = false,
+    castResponse,
     element;
   const remote = {
     currentTrack: track("one"),
@@ -439,6 +440,8 @@ test("temporary detach keeps browser audio until a successful manual or voice ca
       const body = options.body && JSON.parse(options.body);
       calls.push({ path, body });
       let data = {};
+      if (path === "/api/lx/player/play" && castResponse)
+        await castResponse.promise;
       const ok = path !== "/api/lx/player/play" || !failCast;
       if (path === "/api/playback/mode") remote.playbackMode = body.mode;
       if (path === "/api/playback/state")
@@ -490,10 +493,19 @@ test("temporary detach keeps browser audio until a successful manual or voice ca
   );
   await player.playAt(1);
   failCast = true;
+  castResponse = Promise.withResolvers();
+  const failedHandoff = player.connectCastDevice({ device_id: "fixture" });
+  await flush();
+  const pending = calls.findLast((c) => c.path === "/api/lx/player/play");
+  assert.ok(pending, "the cast has been requested");
   assert.equal(
-    (await player.connectCastDevice({ device_id: "fixture" })).ok,
+    element.paused,
     false,
+    "browser still plays while cast is pending",
   );
+  assert.equal(pending.body.handoff, true);
+  castResponse.resolve();
+  assert.equal((await failedHandoff).ok, false);
   assert.equal(element.paused, false);
   assert.equal(player.isCasting, false);
   failCast = false;

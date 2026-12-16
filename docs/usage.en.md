@@ -41,7 +41,7 @@ Use a voice command to switch between sequential play, queue repeat, track repea
 - Double-click a track row in search, charts, a private library, recent plays, or a playlist to start the current list at that track. The player mode controls what plays next.
 - Open **Player → My Music** for favorites, recent plays, and saved playlists. Select tracks in search or charts and import them to a playlist.
 - Under **Speaker Devices**, scan the Xiaomi sign-in QR code, refresh devices, and select a speaker. Try casting a track that already plays in the browser.
-- Disconnect the speaker in the player to continue playback in the browser. Reconnecting attempts to cast the current track. After a successful new voice request, the browser follows the target speaker's queue.
+- Disconnect the speaker in the player to continue playback in the browser. Reconnecting casts the current track and queue. The browser stops only after the speaker reports advancing playback. If startup cannot be confirmed, the browser keeps playing. After a successful new voice request, the browser follows the target speaker's queue.
 
 [![Speaker Devices showing the selected speaker, voice diagnostics, and playback queue](previews/devices.png)](previews/devices.png)
 

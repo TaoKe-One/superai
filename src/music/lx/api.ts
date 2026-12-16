@@ -170,11 +170,12 @@ export async function handleLxApi(
     const index = body.index ?? 0;
     if (!Number.isInteger(index) || index < 0 || index >= body.tracks.length)
       throw new Error("播放索引无效");
-    return playback.replaceAndPlay(
-      deviceId,
-      body.tracks.map((raw: any) => music.requestedTrack(raw)),
-      index,
-    );
+    if (body.handoff !== undefined && typeof body.handoff !== "boolean")
+      throw new Error("投送切换参数无效");
+    const tracks = body.tracks.map((raw: any) => music.requestedTrack(raw));
+    return body.handoff
+      ? playback.handoffToSpeaker(deviceId, tracks, index)
+      : playback.replaceAndPlay(deviceId, tracks, index);
   }
   if (path === "/player/queue" && method === "POST") {
     if (body.operation === "append") {

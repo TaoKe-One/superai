@@ -12,10 +12,12 @@ import {
 } from "../assistant/execution.ts";
 import type { StoredState } from "../storage/store.ts";
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 
 const queueLocks = new WeakMap<JsonStore, Map<string, Promise<void>>>();
 const volumeLocks = new WeakMap<JsonStore, Map<string, Promise<void>>>();
 const POLL_INTERVAL_MS = 3000;
+const HANDOFF_START_TIMEOUT_MS = 12_000;
 type ResolveTrack = (
   track: MusicTrack,
   signal?: AbortSignal,
@@ -577,6 +579,71 @@ export class PlaybackService {
     );
   }
 
+  async handoffToSpeaker(
+    deviceId: string,
+    tracks: MusicTrack[],
+    index: number,
+  ) {
+    this.invalidateCheck();
+    return this.withLock(() =>
+      this.playIndexUnlocked(
+        deviceId,
+        index,
+        this.prepareQueue(tracks),
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ),
+    );
+  }
+
+  private async confirmHandoff(deviceId: string, startedAt: number) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const verify = async () => {
+      let previous: PlaybackStatus | undefined;
+      while (!signal.aborted) {
+        const sample = await this.miot
+          .getPlaybackStatus(deviceId)
+          .catch(() => null);
+        if (signal.aborted) return false;
+        if (
+          sample?.status === 1 &&
+          sample.hasPosition &&
+          sample.sampledAt >= startedAt &&
+          sample.position <= (sample.sampledAt - startedAt) / 1000 + 5
+        ) {
+          if (
+            previous &&
+            sample.sampledAt > previous.sampledAt &&
+            sample.position > previous.position &&
+            !(
+              sample.mediaId &&
+              previous.mediaId &&
+              sample.mediaId !== previous.mediaId
+            )
+          )
+            return true;
+          if (!previous || sample.sampledAt > previous.sampledAt)
+            previous = sample;
+        } else {
+          previous = undefined;
+        }
+        await delay(1000, undefined, { signal });
+      }
+      return false;
+    };
+    try {
+      return await Promise.race([
+        verify(),
+        delay(HANDOFF_START_TIMEOUT_MS, false, { signal }),
+      ]);
+    } finally {
+      controller.abort();
+    }
+  }
+
   async replaceQueue(tracks: MusicTrack[]) {
     this.invalidateCheck();
     await this.withLock(() => this.saveQueue(tracks));
@@ -754,6 +821,7 @@ export class PlaybackService {
     isCurrent?: () => boolean,
     context?: ExecutionContext,
     alternates?: StoredTrack[],
+    confirmStart = false,
   ) {
     const tracks = replacement ?? this.config().playbackQueue.tracks;
     if (!Number.isInteger(index) || index < 0 || index >= tracks.length)
@@ -807,6 +875,20 @@ export class PlaybackService {
       isCurrent,
     );
     const startedAt = Date.now();
+    if (confirmStart) {
+      const confirmed = await this.confirmHandoff(deviceId, sendingAt);
+      this.logs?.detail(
+        confirmed ? "INFO" : "WARN",
+        confirmed ? "playback.handoff_started" : "playback.handoff_unconfirmed",
+        {
+          title: track.title,
+          platform: track.lx?.platform,
+          quality: typeof resolved !== "string" ? resolved.quality : undefined,
+          elapsedMs: Date.now() - startedAt,
+        },
+      );
+      if (!confirmed) throw new Error("未确认音箱已开始播放，网页将继续播放");
+    }
     context?.onStage?.("accepted");
     await this.updateStore((state) => {
       state.config.playbackQueue = { tracks, currentIndex: index };
@@ -822,6 +904,7 @@ export class PlaybackService {
       track,
       startedAt,
       enabled: true,
+      progressReported: confirmStart,
       estimatedEndAt:
         hardware === "OH2" && Number.isFinite(duration) && duration > 0
           ? startedAt + duration * 1000

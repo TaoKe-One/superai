@@ -432,9 +432,10 @@ export class LxMusicService {
       platform,
     );
     const supported = source.sources[platform].qualitys.filter(
-      (quality) => !preferCompatibleQuality || quality !== "flac24bit",
+      (quality) =>
+        !preferCompatibleQuality || quality === "320k" || quality === "128k",
     );
-    // A source that only provides Hi-Res can still work on other players.
+    // Even regular QQ FLAC can stall at zero on L05C after fetching the ticket.
     if (supported.length === 0) throw new LxResolutionError([...attempts]);
     const order = ["flac24bit", "flac", "320k", "128k"];
     const wanted = track.quality ?? config.lxQuality;

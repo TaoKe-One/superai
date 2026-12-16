@@ -1118,7 +1118,9 @@ test("browser detach and reconnect share device queues while only completed voic
   });
   const voiceTimestamp = Date.now();
   let spoken = false,
-    rejected = false;
+    rejected = false,
+    advancing = false,
+    reads = 0;
   const writes = [];
   const server = await createAppServer({
     dataDir: dir,
@@ -1146,11 +1148,18 @@ test("browser detach and reconnect share device queues while only completed voic
       const form = new URLSearchParams(options.body);
       const method = form.get("method"),
         id = form.get("deviceId");
-      if (method === "player_get_play_status")
+      if (method === "player_get_play_status") {
+        const playing = id === "b" && advancing;
         return Response.json({
           code: 0,
-          data: { info: JSON.stringify({ status: 2 }) },
+          data: {
+            info: JSON.stringify({
+              status: playing ? 1 : 2,
+              play_song_detail: { position: playing ? 500 * ++reads : 0 },
+            }),
+          },
         });
+      }
       writes.push([id, method, JSON.parse(form.get("message")).action]);
       return Response.json({ code: 0, data: { code: rejected ? 12 : 0 } });
     },
@@ -1194,12 +1203,37 @@ test("browser detach and reconnect share device queues while only completed voic
   assert.deepEqual(writes, []);
   assert.equal((await call("/api/lx/player/detach", detach)).status, 200);
   assert.deepEqual(writes[0], ["a", "player_play_operation", "stop"]);
-  const cast = { deviceId: "b", tracks: [browserTrack], index: 0 };
+  const cast = {
+    deviceId: "b",
+    tracks: [browserTrack],
+    index: 0,
+    handoff: true,
+  };
   rejected = true;
   assert.equal((await call("/api/lx/player/play", cast)).status, 400);
   assert.equal((await getState()).device.deviceId, "a");
   rejected = false;
-  assert.equal((await call("/api/lx/player/play", cast)).status, 200);
+  const stalled = await call("/api/lx/player/play", cast);
+  assert.equal(stalled.status, 400);
+  assert.match((await stalled.json()).error, /网页将继续播放/);
+  const unchanged = await getState();
+  assert.equal(unchanged.device.deviceId, "a");
+  assert.equal(
+    unchanged.playbackQueue.revision,
+    initial.playbackQueue.revision,
+  );
+  // Rejection and silence each sent exactly one command; verification must not replay.
+  assert.deepEqual(
+    writes.slice(1).map(([id, method]) => [id, method]),
+    [
+      ["b", "player_play_music"],
+      ["b", "player_play_music"],
+    ],
+  );
+  advancing = true;
+  const arrived = await call("/api/lx/player/play", cast);
+  assert.equal(arrived.status, 200);
+  assert.ok(reads >= 2, "handoff should wait for different progress samples");
   assert.equal((await getState()).device.deviceId, "b");
   assert.equal((await getState()).voicePlayback, undefined);
   const waitUntil = async (read, predicate) => {

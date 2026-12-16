@@ -1127,7 +1127,7 @@ test("QQ casts use L05C compatible quality without changing browser or other spe
       const url = new URL(input);
       if (url.hostname === "audio.example") {
         probes.push(url.pathname);
-        if (url.pathname === "/mixed/flac" && url.searchParams.has("fail"))
+        if (url.pathname === "/mixed/320k" && url.searchParams.has("fail"))
           return new Response("unavailable", { status: 503 });
         const format = url.pathname.includes("/flac") ? "fLaC" : "ID3";
         return new Response(
@@ -1181,7 +1181,7 @@ test("QQ casts use L05C compatible quality without changing browser or other spe
     enabled: true,
     priority: 90,
   });
-  await importSource("mixed", ["flac24bit", "flac", "320k"]);
+  await importSource("mixed", ["flac24bit", "flac", "320k", "128k"]);
   const raw = {
     source: "tx",
     songmid: "fixture",
@@ -1192,8 +1192,8 @@ test("QQ casts use L05C compatible quality without changing browser or other spe
     api("/player/play", "POST", { deviceId, tracks: [track] });
   const compatible = await cast("play");
   assert.equal(compatible.status, 200);
-  assert.equal(compatible.body.resolution.quality, "flac");
-  assert.deepEqual(probes, ["/mixed/flac"]);
+  assert.equal(compatible.body.resolution.quality, "320k");
+  assert.deepEqual(probes, ["/mixed/320k"]);
   assert.equal(
     (await api("/sources", "GET")).body.find(
       (source) => source.id === incompatible,
@@ -1213,7 +1213,7 @@ test("QQ casts use L05C compatible quality without changing browser or other spe
   );
   assert.equal(
     (await cast("play", explicitTrack)).body.resolution.quality,
-    "flac",
+    "320k",
   );
 
   probes.length = 0;
@@ -1221,17 +1221,17 @@ test("QQ casts use L05C compatible quality without changing browser or other spe
     (await cast("play", { ...raw, songmid: "fallback" })).status,
     400,
   );
-  assert.deepEqual(probes, ["/mixed/flac"]);
+  assert.deepEqual(probes, ["/mixed/320k"]);
   await api("/settings", "PUT", { qualityFallback: true });
   const fallback = await cast("play", { ...raw, songmid: "fallback" });
   assert.equal(fallback.status, 200);
-  assert.equal(fallback.body.resolution.quality, "320k");
+  assert.equal(fallback.body.resolution.quality, "128k");
   assert.equal((await api("/settings", "GET")).body.quality, "flac24bit");
   assert.deepEqual(casts, [
-    ["play", "https://audio.example/mixed/flac"],
+    ["play", "https://audio.example/mixed/320k"],
     ["other", "https://audio.example/hires-only/flac24bit"],
-    ["play", "https://audio.example/mixed/flac"],
-    ["play", "https://audio.example/mixed/320k?fail"],
+    ["play", "https://audio.example/mixed/320k"],
+    ["play", "https://audio.example/mixed/128k?fail"],
   ]);
 });
 

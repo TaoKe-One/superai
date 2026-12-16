@@ -551,7 +551,7 @@ async function onlineSongSetup(
 
 test("a failed catalog recording falls back to the same recording using the other catalog's song ID", async (t) => {
   const { store, fetchImpl, searched, probes } = await onlineSongSetup(t, {
-    qualities: ["flac24bit", "flac"],
+    qualities: ["flac24bit", "flac", "320k"],
   });
   await store.update(({ config }) => {
     config.lxQuality = "flac24bit";
@@ -583,7 +583,7 @@ test("a failed catalog recording falls back to the same recording using the othe
     ]),
     [
       ["wy", "flac24bit", false],
-      ["tx", "flac", true],
+      ["tx", "320k", true],
     ],
   );
   assert.equal(result.music.lxCandidates, undefined);
