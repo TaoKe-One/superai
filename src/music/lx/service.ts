@@ -26,6 +26,11 @@ import {
 
 const PLAYBACK_TIMEOUT_MS = 25000;
 const SOURCE_TIMEOUT_MS = 12000;
+const SPEAKER_CONVERSION_TIMEOUT_MS = 20000;
+export type PrepareSpeakerFlac = (
+  url: string,
+  signal: AbortSignal,
+) => Promise<string | undefined>;
 const VOICE_PROBE_CONCURRENCY = 3;
 type LxSource = ReturnType<
   JsonStore["snapshot"]
@@ -70,8 +75,14 @@ export class LxMusicService {
   readonly catalog: LxCatalog;
   private store: JsonStore;
   private fetchImpl?: typeof fetch;
-  constructor(store: JsonStore, fetchImpl?: typeof fetch) {
+  private readonly prepareSpeakerFlac?: PrepareSpeakerFlac;
+  constructor(
+    store: JsonStore,
+    fetchImpl?: typeof fetch,
+    prepareSpeakerFlac?: PrepareSpeakerFlac,
+  ) {
     this.store = store;
+    this.prepareSpeakerFlac = prepareSpeakerFlac;
     this.fetchImpl = fetchImpl === fetch ? undefined : fetchImpl;
     this.catalog = new LxCatalog(this.fetchImpl);
   }
@@ -155,9 +166,83 @@ export class LxMusicService {
     signal?: AbortSignal,
     speakerHardware?: string,
   ) {
-    return this.resolve(track, true, signal, speakerHardware);
+    try {
+      return await this.resolve(track, true, signal, speakerHardware);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!(error instanceof LxResolutionError)) throw error;
+      return (
+        await this.convertSpeakerFallback(
+          [track],
+          error,
+          signal,
+          speakerHardware,
+        )
+      ).resolution;
+    }
   }
   async resolveFirstPlayable(
+    tracks: MusicTrack[],
+    signal?: AbortSignal,
+    speakerHardware?: string,
+  ) {
+    try {
+      return await this.resolveFirstNative(tracks, signal, speakerHardware);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!(error instanceof LxResolutionError)) throw error;
+      return this.convertSpeakerFallback(
+        tracks,
+        error,
+        signal,
+        speakerHardware,
+      );
+    }
+  }
+  private async convertSpeakerFallback(
+    tracks: MusicTrack[],
+    nativeError: LxResolutionError,
+    signal?: AbortSignal,
+    hardware = "",
+  ): Promise<{ index: number; resolution: PlaybackResolution }> {
+    if (!this.prepareSpeakerFlac) throw nativeError;
+    const timeout = AbortSignal.timeout(SPEAKER_CONVERSION_TIMEOUT_MS);
+    const budget = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const attempts = [...nativeError.attempts];
+    let tried = false;
+    for (const [index, track] of tracks.entries()) {
+      if (!usesL05cQqCompatibility(hardware, track.lx?.platform)) continue;
+      if (budget.aborted) break;
+      tried = true;
+      try {
+        const resolution = await this.resolve(
+          track,
+          true,
+          budget,
+          hardware,
+          true,
+        );
+        return {
+          index,
+          resolution: {
+            ...resolution,
+            attempts: [...attempts, ...(resolution.attempts ?? [])],
+          },
+        };
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (timeout.aborted) break;
+        if (!(error instanceof LxResolutionError)) throw error;
+        attempts.push(...error.attempts);
+      }
+    }
+    if (!tried) throw nativeError;
+    throw new LxResolutionError(
+      attempts,
+      "未找到可用的 QQ 音频，或未能生成小爱音箱兼容的 MP3，请检查音源和音箱转跳配置",
+    );
+  }
+  private async resolveFirstNative(
     tracks: MusicTrack[],
     outerSignal?: AbortSignal,
     speakerHardware?: string,
@@ -332,6 +417,7 @@ export class LxMusicService {
     verifyAudio: boolean,
     signal?: AbortSignal,
     speakerHardware?: string,
+    convertForSpeaker = false,
   ) {
     signal?.throwIfAborted();
     if (!track.lx) {
@@ -350,7 +436,7 @@ export class LxMusicService {
     const attempts: ResolutionAttempt[] = [];
     // Preserve explicit priority and cooldown tiers. Let the best-ranked
     // source start alone; a slow probe must not monopolize its tier.
-    if (verifyAudio && sources.length > 1) {
+    if (verifyAudio && sources.length > 1 && !convertForSpeaker) {
       const now = Date.now();
       const tier = (s: LxSource) =>
         [
@@ -400,10 +486,20 @@ export class LxMusicService {
           source,
           track,
           verifyAudio,
-          Math.min(deadline, Date.now() + SOURCE_TIMEOUT_MS),
+          Math.min(
+            deadline,
+            Date.now() +
+              (convertForSpeaker
+                ? SPEAKER_CONVERSION_TIMEOUT_MS
+                : SOURCE_TIMEOUT_MS),
+          ),
           attempts,
           signal,
-          { speakerHardware },
+          {
+            speakerHardware,
+            convertForSpeaker,
+            waitForRuntime: convertForSpeaker,
+          },
         );
       } catch {
         signal?.throwIfAborted();
@@ -423,6 +519,7 @@ export class LxMusicService {
       checkingDisabledSource = false,
       waitForRuntime = false,
       speakerHardware = "",
+      convertForSpeaker = false,
     } = {},
   ) {
     const { platform, songInfo } = track.lx!;
@@ -433,22 +530,29 @@ export class LxMusicService {
     );
     const supported = source.sources[platform].qualitys.filter(
       (quality) =>
-        !preferCompatibleQuality || quality === "320k" || quality === "128k",
+        convertForSpeaker ||
+        !preferCompatibleQuality ||
+        quality === "320k" ||
+        quality === "128k",
     );
-    // Even regular QQ FLAC can stall at zero on L05C after fetching the ticket.
     if (supported.length === 0) throw new LxResolutionError([...attempts]);
     const order = ["flac24bit", "flac", "320k", "128k"];
     const wanted = track.quality ?? config.lxQuality;
     const lower = order
       .slice(Math.max(0, order.indexOf(wanted)))
       .filter((q) => supported.includes(q));
-    const qualities = (lower.length ? lower : supported.slice(-1)).slice(
-      0,
-      config.lxQualityFallback ? 4 : 1,
-    );
+    const qualities = convertForSpeaker
+      ? ["flac", "flac24bit", "320k", "128k"].filter((q) =>
+          supported.includes(q),
+        )
+      : (lower.length ? lower : supported.slice(-1)).slice(
+          0,
+          config.lxQualityFallback ? 4 : 1,
+        );
     const sourceStarted = Date.now();
     let lastReason: SourceHealth["reason"] = "resolve",
       lastQuality = qualities[0] ?? "";
+    let validButIncompatible = false;
     for (const quality of qualities) {
       if (signal?.aborted) throw new Error("音源检测已取消");
       if (
@@ -474,18 +578,39 @@ export class LxMusicService {
           waitForRuntime,
         );
         const url = validPlaybackUrl(result);
+        let deliveryUrl = url;
+        const conversionSignal = AbortSignal.timeout(
+          Math.max(1, deadline - Date.now()),
+        );
         publicUrl(url);
         if (verifyAudio) {
           stage = "audio";
           const probeSignal = AbortSignal.timeout(
             Math.max(1, Math.min(5000, Math.floor(deadline - Date.now()))),
           );
-          await probeAudio(
+          const { format } = await probeAudio(
             url,
             signal ? AbortSignal.any([signal, probeSignal]) : probeSignal,
             this.fetchImpl,
           );
           if (signal?.aborted) throw new Error("音源检测已取消");
+          if (
+            convertForSpeaker ||
+            (preferCompatibleQuality && format !== "mp3/aac")
+          ) {
+            stage = "compatibility";
+            validButIncompatible = true;
+            if (!convertForSpeaker || format !== "flac")
+              throw new Error("该音频格式不适用当前投送路径");
+            const prepared = await this.prepareSpeakerFlac?.(
+              url,
+              signal
+                ? AbortSignal.any([signal, conversionSignal])
+                : conversionSignal,
+            );
+            if (!prepared) throw new Error("音箱转跳地址不可用");
+            deliveryUrl = prepared;
+          }
         }
         if (
           !this.store.lxSourceEnabled(
@@ -515,7 +640,8 @@ export class LxMusicService {
           elapsedMs: Date.now() - started,
         });
         return {
-          url,
+          url: deliveryUrl,
+          ...(convertForSpeaker ? { delivery: "relay-mp3" as const } : {}),
           sourceId: source.id,
           sourceName: source.name,
           platform,
@@ -530,7 +656,9 @@ export class LxMusicService {
           Date.now() >= deadline ||
           /超时|timeout/i.test(String((error as Error)?.message))
             ? "timeout"
-            : stage;
+            : stage === "compatibility"
+              ? "audio"
+              : stage;
         attempts.push({
           sourceId: source.id,
           sourceName: source.name,
@@ -542,7 +670,7 @@ export class LxMusicService {
         });
       }
     }
-    if (verifyAudio)
+    if (verifyAudio && !validButIncompatible)
       await this.recordHealth(
         source.id,
         platform,

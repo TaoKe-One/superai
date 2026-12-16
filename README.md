@@ -32,7 +32,7 @@ GHCR 镜像内置 FFmpeg，包含 Linux `amd64` 和 `arm64` 两个版本。Docke
 ```bash
 docker run -d --name superai --restart unless-stopped \
   -p 8787:8787 -p 8788:8788 -v superai-data:/data \
-  ghcr.io/taoke-one/superai:0.1.12
+  ghcr.io/taoke-one/superai:0.1.13
 ```
 
 配置、歌单和密钥保存在 `superai-data` 数据卷。[Docker Hub](https://hub.docker.com/r/taokeone/superai) · [GitHub Container Registry](https://github.com/TaoKe-One/superai/pkgs/container/superai)。此版本在 GitHub Releases 发布后可从 GHCR 拉取。发布前可在源码目录运行 `docker compose up -d --build`。Docker Hub 仅作为同步完成后的可选地址。
@@ -42,7 +42,7 @@ docker run -d --name superai --restart unless-stopped \
 也可以直接拉取 GitHub 镜像，或将上面的镜像名替换为同一地址。
 
 ```bash
-docker pull ghcr.io/taoke-one/superai:0.1.12
+docker pull ghcr.io/taoke-one/superai:0.1.13
 ```
 
 ### 方式二：Docker Compose
@@ -52,7 +52,7 @@ docker pull ghcr.io/taoke-one/superai:0.1.12
 ```yaml
 services:
   superai:
-    image: ghcr.io/taoke-one/superai:0.1.12
+    image: ghcr.io/taoke-one/superai:0.1.13
     restart: unless-stopped
     ports:
       - "8787:8787"
@@ -76,7 +76,7 @@ docker compose up -d
 
 ### 方式三：命令行
 
-从 GitHub Releases 下载所需版本的 **Source code**，或克隆仓库，然后在项目根目录执行下面的命令。安装 Node.js 22.6+（建议使用受支持的 Node.js LTS 版本）、npm 和 `unzip`（用于后台升级）。使用需要转码的 WebDAV 音频时，还需要安装 FFmpeg 并将其加入 `PATH`。[正式版本](https://github.com/TaoKe-One/superai/releases)
+从 GitHub Releases 下载所需版本的 **Source code**，或克隆仓库，然后在项目根目录执行下面的命令。安装 Node.js 22.6+（建议使用受支持的 Node.js LTS 版本）、npm 和 `unzip`（用于后台升级）。使用 WebDAV 转码或小爱音箱 Play 的 QQ 音乐兼容转码时，还需要安装 FFmpeg 并将其加入 `PATH`。[正式版本](https://github.com/TaoKe-One/superai/releases)
 
 ```bash
 cp .env.example .env

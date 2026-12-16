@@ -21,7 +21,7 @@ export interface ResolutionAttempt {
   sourceName?: string;
   platform: string;
   quality: string;
-  stage: "resolve" | "audio" | "ready";
+  stage: "resolve" | "audio" | "compatibility" | "ready";
   ok: boolean;
   elapsedMs: number;
 }

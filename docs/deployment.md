@@ -9,7 +9,7 @@ GHCR 镜像内置 FFmpeg，包含 Linux `amd64` 和 `arm64` 两个版本。Docke
 ```bash
 docker run -d --name superai --restart unless-stopped \
   -p 8787:8787 -p 8788:8788 -v superai-data:/data \
-  ghcr.io/taoke-one/superai:0.1.12
+  ghcr.io/taoke-one/superai:0.1.13
 ```
 
 配置、歌单和密钥保存在 `superai-data` 数据卷。[Docker Hub](https://hub.docker.com/r/taokeone/superai) · [GitHub Container Registry](https://github.com/TaoKe-One/superai/pkgs/container/superai)。此版本在 GitHub Releases 发布后可从 GHCR 拉取。发布前可在源码目录运行 `docker compose up -d --build`。Docker Hub 仅作为同步完成后的可选地址。
@@ -19,7 +19,7 @@ docker run -d --name superai --restart unless-stopped \
 也可以直接拉取 GitHub 镜像，或将上面的镜像名替换为同一地址。
 
 ```bash
-docker pull ghcr.io/taoke-one/superai:0.1.12
+docker pull ghcr.io/taoke-one/superai:0.1.13
 ```
 
 ## Docker Compose
@@ -29,7 +29,7 @@ docker pull ghcr.io/taoke-one/superai:0.1.12
 ```yaml
 services:
   superai:
-    image: ghcr.io/taoke-one/superai:0.1.12
+    image: ghcr.io/taoke-one/superai:0.1.13
     restart: unless-stopped
     ports:
       - "8787:8787"
@@ -50,14 +50,14 @@ docker compose up -d
 也可在源码目录使用仓库内的 Compose 文件。已有部署请沿用原 Compose 项目与数据卷。
 
 ```bash
-PUBLISH_HOST=0.0.0.0 SUPERAI_IMAGE=ghcr.io/taoke-one/superai:0.1.12 docker compose up -d --no-build --pull always
+PUBLISH_HOST=0.0.0.0 SUPERAI_IMAGE=ghcr.io/taoke-one/superai:0.1.13 docker compose up -d --no-build --pull always
 ```
 
 可把 `SUPERAI_IMAGE` 保存到 `.env`，需要升级时更换版本标签，再执行 `docker compose up -d --no-build --pull always`。如果要从本地源码构建，移除 `SUPERAI_IMAGE` 后执行 `docker compose up -d --build`。
 
 ## Node.js 命令行
 
-从 GitHub Releases 下载所需版本的 **Source code**，或克隆仓库，然后在项目根目录执行下面的命令。安装 Node.js 22.6+（建议使用受支持的 Node.js LTS 版本）、npm 和 `unzip`（用于后台升级）。使用需要转码的 WebDAV 音频时，还需要安装 FFmpeg 并将其加入 `PATH`。[正式版本](https://github.com/TaoKe-One/superai/releases)
+从 GitHub Releases 下载所需版本的 **Source code**，或克隆仓库，然后在项目根目录执行下面的命令。安装 Node.js 22.6+（建议使用受支持的 Node.js LTS 版本）、npm 和 `unzip`（用于后台升级）。使用 WebDAV 转码或小爱音箱 Play 的 QQ 音乐兼容转码时，还需要安装 FFmpeg 并将其加入 `PATH`。[正式版本](https://github.com/TaoKe-One/superai/releases)
 
 ```bash
 cp .env.example .env
@@ -109,7 +109,7 @@ README 中的 Docker 和 Docker Compose 快速部署示例将端口发布到宿�
 docker stop superai && docker rename superai superai-local && \
 docker run -d --name superai --restart unless-stopped \
   -p 192.168.1.10:8787:8787 -p 192.168.1.10:8788:8788 -v superai-data:/data \
-  ghcr.io/taoke-one/superai:0.1.12
+  ghcr.io/taoke-one/superai:0.1.13
 ```
 
 使用仓库自带的 Compose 配置时，在原项目的 `.env` 中将 `PUBLISH_HOST` 设为 `0.0.0.0` 或部署机的局域网 IP，再执行 `docker compose up -d`。使用 README 的独立 Compose 示例时，直接修改 `ports`。使用 Node.js 时，设置 `HOST` 后重启。
@@ -126,7 +126,9 @@ docker run -d --name superai --restart unless-stopped \
 
 ## 音箱收到投放后没有声音
 
-先在网页播放同一首歌。若音箱停在暂停、进度 0 秒，请确认它能访问 Docker 宿主机的 TCP `8788`。平台给音箱下发无查询参数的临时地址，通过 HTTP 302 转到保留原签名的音频地址。票据有效期为 30 分钟，应用重启后失效。该端口只处理歌曲票据。
+先在网页播放同一首歌。若音箱停在暂停、进度 0 秒，请确认它能访问 Docker 宿主机的 TCP `8788`。平台给音箱下发无查询参数的临时地址，通过 HTTP 302 转到保留原签名的音频地址。票据有效期最长 30 分钟，应用重启后失效。该端口只处理歌曲票据。
+
+小爱音箱 Play（L05C）投放 QQ 音乐时，优先使用音源的兼容档位。没有可用的兼容音频时，超级爱尝试将同一首歌的 FLAC 转成 MP3，通过 8788 直接提供给音箱，避免音箱自行访问原签名链接。转换需要额外时间，生成的 MP3 暂存在受限内存中，不写入数据卷。Docker 镜像已带 FFmpeg；命令行部署需要自行安装。
 
 Docker 镜像启动时会启用转跳，标准部署命令会发布 `8788`。用部署机的局域网 IPv4 地址打开 `http://<部署机局域网IP>:8787` 并登录一次，平台会将该地址保存在 `/data`，供语音请求和重启后使用。使用域名、反向代理或不同的外部端口时，可设置 `SPEAKER_RELAY_BASE_URL` 为音箱能访问的地址，例如 `http://192.168.1.10:8788`。请勿将 `8788` 转发到公网。如需仅绑定指定局域网接口，可在 Docker 端口映射前加上该 IP，或在仓库 Compose 配置中设置 `SPEAKER_RELAY_PUBLISH_HOST`。
 

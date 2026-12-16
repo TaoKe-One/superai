@@ -40,7 +40,11 @@ import {
 } from "./assistant/execution.ts";
 import type { AssistantIntent, DeviceStatusField } from "./assistant/types.ts";
 import { VoiceConversationMonitor } from "./assistant/voice-monitor.ts";
-import { LxMusicService, fromLxSong } from "./music/lx/service.ts";
+import {
+  LxMusicService,
+  fromLxSong,
+  type PrepareSpeakerFlac,
+} from "./music/lx/service.ts";
 import { handleLxApi } from "./music/lx/api.ts";
 import { MAX_LX_SCRIPT_BYTES } from "./music/lx/runtime.ts";
 import { isLxPlatform, PLATFORM_NAMES } from "./music/lx/platforms.ts";
@@ -58,6 +62,7 @@ import {
 } from "./music/assistant-selection.ts";
 import { PlaybackService } from "./playback/service.ts";
 import { PLAYBACK_MODE_NAMES } from "./playback/mode.ts";
+import { transcodeSpeakerFlac } from "./playback/speaker-mp3.ts";
 import { relayHostFromBrowser, SpeakerUrlRelay } from "./playback/url-relay.ts";
 import { MiotClient } from "./miot/client.ts";
 import { startAdminControl } from "./security/admin-control.ts";
@@ -85,6 +90,7 @@ const LOG_DOWNLOAD_PATH = "/api/system/logs";
 const UI_LOG_PATH = "/api/system/logs/ui";
 const responseErrors = new WeakMap<ServerResponse, Record<string, unknown>>();
 const playbackLogs = new WeakMap<JsonStore, RuntimeLog>();
+const speakerFlacPreparers = new WeakMap<JsonStore, PrepareSpeakerFlac>();
 const LOGGED_API_GROUPS = new Set([
   "ai",
   "assistant",
@@ -160,18 +166,18 @@ const playbackFor = (
           store,
           miot,
           (track, signal, hardware) =>
-            new MusicServices(store, fetchImpl).resolvePlayback(
-              track,
-              signal,
-              hardware,
-            ),
+            new MusicServices(
+              store,
+              fetchImpl,
+              speakerFlacPreparers.get(store),
+            ).resolvePlayback(track, signal, hardware),
           id || undefined,
           (tracks, signal, hardware) =>
-            new MusicServices(store, fetchImpl).resolveFirstPlayable(
-              tracks,
-              signal,
-              hardware,
-            ),
+            new MusicServices(
+              store,
+              fetchImpl,
+              speakerFlacPreparers.get(store),
+            ).resolveFirstPlayable(tracks, signal, hardware),
           playbackLogs.get(store),
         );
         services.set(id, service);
@@ -270,8 +276,46 @@ export async function createAppServer(options: AppServerOptions = {}) {
       : (process.env.SUPERAI_MANAGED_UPDATE_SOCKET ?? ""));
   const relay = options.speakerRelay;
   let relaySequence = 0;
+  if (relay)
+    speakerFlacPreparers.set(store, async (url, signal) => {
+      if (!relay.canIssue(store.speakerRelayLanHost)) {
+        logs.detail("WARN", "speaker_relay.missing_address", {
+          delivery: "relay-mp3",
+        });
+        return;
+      }
+      const start = Date.now();
+      const sequence = ++relaySequence;
+      try {
+        const mp3 = await transcodeSpeakerFlac(url, signal, fetchImpl);
+        signal.throwIfAborted();
+        const issued = relay.issueMp3(mp3, store.speakerRelayLanHost, (range) =>
+          logs.detail("INFO", "speaker_relay.get", {
+            sequence,
+            range,
+            delivery: "relay-mp3",
+            elapsedMs: Date.now() - start,
+          }),
+        );
+        if (issued)
+          logs.detail("INFO", "speaker_relay.mp3_ready", {
+            sequence,
+            bytes: mp3.length,
+            elapsedMs: Date.now() - start,
+          });
+        return issued;
+      } catch (error) {
+        logs.detail("WARN", "speaker_relay.mp3_failed", {
+          sequence,
+          error: logError(error),
+          elapsedMs: Date.now() - start,
+        });
+        throw error;
+      }
+    });
   const miot = new MiotClient(store, fetchImpl, (url, force) => {
     if (!relay) return;
+    if (relay.isIssued(url, store.speakerRelayLanHost)) return url;
     const sequence = ++relaySequence;
     const started = Date.now();
     const issued = relay.issue(url, store.speakerRelayLanHost, {

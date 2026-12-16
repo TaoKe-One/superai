@@ -30,5 +30,6 @@ export interface PlaybackResolution {
   sourceName?: string;
   platform?: string;
   quality?: string;
+  delivery?: "relay-mp3";
   attempts?: import("./lx/health.ts").ResolutionAttempt[];
 }

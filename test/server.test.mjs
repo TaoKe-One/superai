@@ -4,6 +4,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
+import { SpeakerUrlRelay } from "../src/playback/url-relay.ts";
 import {
   createAppServer,
   executeAssistant,
@@ -1233,6 +1235,184 @@ test("QQ casts use L05C compatible quality without changing browser or other spe
     ["play", "https://audio.example/mixed/320k"],
     ["play", "https://audio.example/mixed/128k?fail"],
   ]);
+});
+
+test("QQ cast converts the same FLAC when MP3 tiers fail and the speaker can read the local MP3 in ranges", async (t) => {
+  const ffmpeg = process.env.FFMPEG_PATH || "ffmpeg";
+  const flac = execFileSync(ffmpeg, [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:sample_rate=48000",
+    "-t",
+    "0.5",
+    "-f",
+    "flac",
+    "pipe:1",
+  ]);
+  const dataDir = await mkdtemp(join(tmpdir(), "superai-qq-transcode-"));
+  const relay = await new SpeakerUrlRelay({
+    host: "127.0.0.1",
+    port: 0,
+  }).listen();
+  const store = new JsonStore(dataDir);
+  await store.init();
+  await store.update(({ config }) => {
+    config.selectedDeviceId = "fixture";
+    config.devices = [
+      {
+        deviceId: "fixture",
+        name: "test speaker",
+        hardware: "L05C",
+        model: "L05C",
+        presence: "online",
+      },
+    ];
+    config.xiaomi = {
+      userId: "fixture",
+      passToken: store.encrypt("pass"),
+      serviceToken: store.encrypt("service"),
+      serviceTokenExpiresAt: Date.now() + 600_000,
+    };
+  });
+  const reads = [];
+  const plays = [];
+  let statusRead = 0;
+  const server = await createAppServer({
+    dataDir,
+    speakerRelay: relay,
+    async fetchImpl(input, options) {
+      const url = new URL(input);
+      if (url.hostname === "audio.example") {
+        assert.equal(url.search, "?key=a%2Bb");
+        const range = Boolean(options.headers.range);
+        reads.push([url.pathname, range]);
+        if (url.pathname.endsWith("/320k"))
+          return new Response("unavailable", { status: 503 });
+        assert.equal(url.pathname.endsWith("/flac"), true);
+        return new Response(flac, { status: range ? 206 : 200 });
+      }
+      const form = options.body;
+      if (form.get("method") === "player_get_play_status") {
+        statusRead++;
+        return Response.json({
+          code: 0,
+          data: {
+            info: JSON.stringify({
+              status: 1,
+              play_song_detail: { position: statusRead * 1000, duration: 5000 },
+            }),
+          },
+        });
+      }
+      assert.equal(form.get("method"), "player_play_music");
+      const music = JSON.parse(JSON.parse(form.get("message")).music);
+      const delivered = music.payload.audio_items[0].stream.url;
+      assert.match(
+        delivered,
+        /^http:\/\/127\.0\.0\.1:\d+\/audio\/[\w-]+\.mp3$/,
+      );
+      const head = await fetch(delivered, {
+        method: "HEAD",
+        redirect: "error",
+      });
+      assert.equal(head.status, 200);
+      assert.equal(head.headers.get("content-type"), "audio/mpeg");
+      assert.equal(head.headers.get("location"), null);
+      const size = Number(head.headers.get("content-length"));
+      assert.ok(size > 1024);
+      const first = await fetch(delivered, {
+        headers: { range: "bytes=0-1023" },
+        redirect: "error",
+      });
+      assert.equal(first.status, 206);
+      assert.equal(first.headers.get("content-range"), "bytes 0-1023/" + size);
+      const start = Buffer.from(await first.arrayBuffer());
+      assert.equal(start.length, 1024);
+      const rest = await fetch(delivered, {
+        headers: { range: "bytes=1024-" },
+        redirect: "error",
+      });
+      assert.equal(rest.status, 206);
+      const mp3 = Buffer.concat([start, Buffer.from(await rest.arrayBuffer())]);
+      assert.equal(mp3.length, size);
+      execFileSync(
+        ffmpeg,
+        [
+          "-loglevel",
+          "error",
+          "-xerror",
+          "-f",
+          "mp3",
+          "-i",
+          "pipe:0",
+          "-f",
+          "null",
+          "-",
+        ],
+        { input: mp3 },
+      );
+      const unsatisfiable = await fetch(delivered, {
+        headers: { range: "bytes=" + size + "-" },
+      });
+      assert.equal(unsatisfiable.status, 416);
+      assert.equal(
+        unsatisfiable.headers.get("content-range"),
+        "bytes */" + size,
+      );
+      plays.push(delivered);
+      return Response.json({ code: 0, data: { code: 0 } });
+    },
+  });
+  t.after(async () => {
+    server.emit("close");
+    await server.flushLogs();
+    await relay.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const setup = await requestApp(server, "/api/setup", "POST", {
+    password: "correct horse battery staple",
+  });
+  const cookie = setup.headers["set-cookie"].split(";", 1)[0];
+  const api = (path, method, body) =>
+    requestApp(server, "/api/lx" + path, method, body, cookie);
+  const imported = await api("/sources/import", "POST", {
+    script: `lx.send("inited", { sources: { tx: { actions: ["musicUrl"], qualitys: ["flac", "320k"] } } });
+       lx.on("request", ({info}) => "https://audio.example/" + info.musicInfo.songmid + "/" + info.type + "?key=a%2Bb");`,
+  });
+  assert.equal(imported.status, 200);
+  const raw = {
+    source: "tx",
+    songmid: "same-recording",
+    name: "同一首歌",
+    singer: "歌手",
+  };
+  for (const handoff of [false, true]) {
+    const response = await api("/player/play", "POST", {
+      tracks: [raw],
+      handoff,
+    });
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.equal(response.body.track.title, raw.name);
+    assert.equal(response.body.resolution.quality, "flac");
+    assert.equal(response.body.resolution.delivery, "relay-mp3");
+    assert.doesNotMatch(
+      JSON.stringify(response.body),
+      /audio\.example|\/audio\/|key=/,
+    );
+  }
+  assert.equal(plays.length, 2);
+  assert.ok(statusRead >= 2);
+  assert.deepEqual(
+    reads,
+    Array.from({ length: 2 }, () => [
+      ["/same-recording/320k", true],
+      ["/same-recording/flac", true],
+      ["/same-recording/flac", false],
+    ]).flat(),
+  );
 });
 
 test("assistant history is bounded before sending it to the model", async (t) => {

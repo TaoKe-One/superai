@@ -11,7 +11,7 @@ import {
   type CollectionKind,
 } from "./adapters.ts";
 import { libraryRef } from "./config.ts";
-import { LxMusicService } from "../lx/service.ts";
+import { LxMusicService, type PrepareSpeakerFlac } from "../lx/service.ts";
 import { searchMusic } from "../search.ts";
 import { HttpJsonMusicSource } from "../http-source.ts";
 import { parseLrc } from "../lx/lyrics.ts";
@@ -45,8 +45,14 @@ let transcodes = 0;
 export class MusicServices {
   private store: JsonStore;
   private fetchImpl: typeof fetch;
-  constructor(store: JsonStore, fetchImpl: typeof fetch = fetch) {
+  private readonly prepareSpeakerFlac?: PrepareSpeakerFlac;
+  constructor(
+    store: JsonStore,
+    fetchImpl: typeof fetch = fetch,
+    prepareSpeakerFlac?: PrepareSpeakerFlac,
+  ) {
     this.store = store;
+    this.prepareSpeakerFlac = prepareSpeakerFlac;
     this.fetchImpl = fetchImpl;
   }
   assertOnline() {
@@ -385,6 +391,7 @@ export class MusicServices {
     const winner = await new LxMusicService(
       this.store,
       this.fetchImpl,
+      this.prepareSpeakerFlac,
     ).resolveFirstPlayable(tracks, signal, speakerHardware);
     this.assertTrack(tracks[winner.index]);
     return winner;
@@ -400,6 +407,7 @@ export class MusicServices {
       const resolved = await new LxMusicService(
         this.store,
         this.fetchImpl,
+        this.prepareSpeakerFlac,
       ).resolvePlayback(track, signal, speakerHardware);
       this.assertTrack(track);
       return resolved;

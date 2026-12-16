@@ -1,6 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import { isIPv4 } from "node:net";
+
+const MAX_BUFFERED_MP3_BYTES = 32 * 1024 * 1024;
+type Ticket = {
+  expiresAt: number;
+  onGet?: (range: boolean) => void;
+} & ({ target: string } | { mp3: Buffer; readers: number });
 
 export function relayLanHost(host: string | undefined): host is string {
   return Boolean(
@@ -36,17 +42,16 @@ interface RelayOptions {
 
 /** A song-only redirect listener: the administration server stays on its original address. */
 export class SpeakerUrlRelay {
-  private readonly tickets = new Map<
-    string,
-    { target: string; expiresAt: number; onGet?: (range: boolean) => void }
-  >();
+  private readonly tickets = new Map<string, Ticket>();
+  private sweepTimer?: ReturnType<typeof setInterval>;
   private readonly server = createServer((request, response) => {
     const path = request.url ?? "";
     const ticket = this.tickets.get(path);
     response.setHeader("cache-control", "no-store");
     response.setHeader("referrer-policy", "no-referrer");
     if (!ticket || ticket.expiresAt <= this.now()) {
-      this.tickets.delete(path);
+      if (!ticket || !("mp3" in ticket && ticket.readers))
+        this.tickets.delete(path);
       response.writeHead(404).end();
       return;
     }
@@ -54,8 +59,15 @@ export class SpeakerUrlRelay {
       response.writeHead(405, { allow: "GET, HEAD" }).end();
       return;
     }
-    // Keep signed query parameters byte-for-byte intact, outside the Mina message.
-    response.writeHead(302, { location: ticket.target }).end();
+    if ("mp3" in ticket) {
+      ticket.readers++;
+      response.on("close", () => ticket.readers--);
+      response.setTimeout(15_000, () => response.destroy());
+      sendMp3(response, ticket.mp3, request.method, request.headers.range);
+    } else {
+      // Keep signed query parameters byte-for-byte intact, outside the Mina message.
+      response.writeHead(302, { location: ticket.target }).end();
+    }
     if (request.method === "GET" && ticket.onGet) {
       ticket.onGet(Boolean(request.headers.range));
       ticket.onGet = undefined;
@@ -127,7 +139,68 @@ export class SpeakerUrlRelay {
         ? this.validateBase(this.options.baseUrl)
         : "http://" + host + ":" + address.port;
     }
+    this.sweepTimer = setInterval(() => this.sweepTickets(), 60_000);
+    this.sweepTimer.unref();
     return this;
+  }
+
+  private baseFor(lanHost?: string) {
+    if (this.automatic)
+      return relayLanHost(lanHost)
+        ? "http://" + lanHost + ":" + this.listenPort
+        : undefined;
+    return this.baseUrl;
+  }
+
+  canIssue(lanHost?: string) {
+    return this.server.listening && Boolean(this.baseFor(lanHost));
+  }
+
+  isIssued(raw: string, lanHost?: string) {
+    const base = this.baseFor(lanHost);
+    if (!base || !raw.startsWith(base + "/audio/")) return false;
+    const ticket = this.tickets.get(raw.slice(base.length));
+    return Boolean(ticket && ticket.expiresAt > this.now());
+  }
+
+  private sweepTickets() {
+    for (const [path, ticket] of this.tickets)
+      if (
+        ticket.expiresAt <= this.now() &&
+        !("mp3" in ticket && ticket.readers)
+      )
+        this.tickets.delete(path);
+  }
+
+  issueMp3(mp3: Buffer, lanHost?: string, onGet?: (range: boolean) => void) {
+    if (!this.canIssue(lanHost)) return;
+    this.sweepTickets();
+    let buffered = [...this.tickets.values()].reduce(
+      (sum, ticket) => sum + ("mp3" in ticket ? ticket.mp3.length : 0),
+      0,
+    );
+    // Bound memory on small routers. A converted ticket being served is never evicted.
+    for (const [path, ticket] of this.tickets) {
+      if (buffered + mp3.length <= MAX_BUFFERED_MP3_BYTES) break;
+      if ("mp3" in ticket && !ticket.readers) {
+        this.tickets.delete(path);
+        buffered -= ticket.mp3.length;
+      }
+    }
+    if (
+      buffered + mp3.length > MAX_BUFFERED_MP3_BYTES ||
+      this.tickets.size >= (this.options.capacity ?? 256)
+    )
+      throw new Error("音箱临时音频容量已达上限，请稍后重试");
+
+    const path = "/audio/" + randomBytes(32).toString("base64url") + ".mp3";
+    this.tickets.set(path, {
+      mp3,
+      readers: 0,
+      onGet,
+      expiresAt: this.now() + (this.options.ttlMs ?? 30 * 60_000),
+    });
+    return this.baseFor(lanHost)! + path;
   }
 
   issue(
@@ -141,11 +214,8 @@ export class SpeakerUrlRelay {
     if (this.automatic && !relayLanHost(lanHost)) return;
     const url = httpUrl(target);
     if (this.automatic && !url.search && !options.force) return;
-    const baseUrl = this.automatic
-      ? "http://" + lanHost + ":" + this.listenPort
-      : this.baseUrl;
-    for (const [path, ticket] of this.tickets)
-      if (ticket.expiresAt <= this.now()) this.tickets.delete(path);
+    const baseUrl = this.baseFor(lanHost);
+    this.sweepTickets();
     // Never evict a still-playing song to make room for a new command.
     if (this.tickets.size >= (this.options.capacity ?? 256))
       throw new Error("音箱临时播放地址数量已达上限，请稍后重试");
@@ -162,6 +232,7 @@ export class SpeakerUrlRelay {
 
   async close() {
     this.baseUrl = "";
+    clearInterval(this.sweepTimer);
     this.tickets.clear();
     if (!this.server.listening) return;
     await new Promise<void>((resolve) => {
@@ -169,6 +240,49 @@ export class SpeakerUrlRelay {
       this.server.closeAllConnections();
     });
   }
+}
+
+function sendMp3(
+  response: ServerResponse,
+  mp3: Buffer,
+  method: string,
+  range?: string,
+) {
+  const headers: Record<string, string | number> = {
+    "content-type": "audio/mpeg",
+    "accept-ranges": "bytes",
+    "x-content-type-options": "nosniff",
+  };
+  if (method !== "GET" || !range) {
+    response.writeHead(200, { ...headers, "content-length": mp3.length });
+    response.end(method === "GET" ? mp3 : undefined);
+    return;
+  }
+  const bounds = /^bytes=(\d*)-(\d*)$/.exec(range);
+  const first = bounds?.[1];
+  const last = bounds?.[2];
+  const start = first ? Number(first) : Math.max(0, mp3.length - Number(last));
+  const end =
+    first && last ? Math.min(Number(last), mp3.length - 1) : mp3.length - 1;
+  if (
+    !bounds ||
+    (!first && !last) ||
+    !Number.isSafeInteger(start) ||
+    start > end
+  ) {
+    response.writeHead(416, {
+      ...headers,
+      "content-range": "bytes */" + mp3.length,
+    });
+    response.end();
+    return;
+  }
+  response.writeHead(206, {
+    ...headers,
+    "content-length": end - start + 1,
+    "content-range": "bytes " + start + "-" + end + "/" + mp3.length,
+  });
+  response.end(mp3.subarray(start, end + 1));
 }
 
 function httpUrl(raw: string) {

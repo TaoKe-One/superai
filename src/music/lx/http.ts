@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { request as httpRequest } from "node:http";
+import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { gunzipSync, inflateSync, brotliDecompressSync } from "node:zlib";
 
@@ -141,12 +141,7 @@ export async function publicRequest(
         method: options.method ?? "GET",
         headers,
         signal,
-        lookup: ((_host: any, opts: any, callback: any) => {
-          const a =
-            addresses.find((a) => !opts.family || a.family === opts.family) ??
-            addresses[0];
-          callback(null, opts.all ? [a] : a.address, a.family);
-        }) as any,
+        lookup: pinnedLookup(addresses),
       },
       (res) => {
         if (
@@ -245,6 +240,82 @@ export async function publicRequest(
       ),
     );
     if (data) req.write(data);
+    req.end();
+  });
+}
+
+function pinnedLookup(addresses: Array<{ address: string; family: number }>) {
+  return ((
+    _host: unknown,
+    opts: { family?: number; all?: boolean },
+    callback: any,
+  ) => {
+    const a =
+      addresses.find((a) => !opts.family || a.family === opts.family) ??
+      addresses[0];
+    callback(null, opts.all ? [a] : a.address, a.family);
+  }) as any;
+}
+
+// Only for resolved audio. Stream with the same public DNS and TLS checks as
+// the prefix probe, and revalidate the destination at every redirect.
+export async function openPublicAudio(
+  raw: string,
+  signal: AbortSignal,
+  redirects = 0,
+): Promise<IncomingMessage> {
+  signal.throwIfAborted();
+  if (redirects > 4) throw new Error("音频跳转次数过多");
+  const url = publicUrl(raw);
+  const addresses = await resolvePublicAddresses(
+    url.hostname.replace(/^\[|\]$/g, ""),
+    signal,
+  );
+  return new Promise((resolve, reject) => {
+    const req = (url.protocol === "https:" ? httpsRequest : httpRequest)(
+      url,
+      {
+        agent: false,
+        lookup: pinnedLookup(addresses),
+        headers: {
+          "accept-encoding": "identity",
+          "user-agent": "SpeakerPlatform-LX/1.0",
+        },
+        signal,
+      },
+      (response) => {
+        // A cancellation can land before the consumer attaches its pipeline.
+        response.on("error", reject);
+        if (
+          [301, 302, 303, 307, 308].includes(response.statusCode ?? 0) &&
+          response.headers.location
+        ) {
+          response.destroy();
+          try {
+            openPublicAudio(
+              new URL(response.headers.location, url).href,
+              signal,
+              redirects + 1,
+            ).then(resolve, reject);
+          } catch (error) {
+            reject(error);
+          }
+          return;
+        }
+        if (
+          response.statusCode !== 200 ||
+          !["identity", undefined].includes(
+            response.headers["content-encoding"],
+          )
+        ) {
+          response.destroy();
+          reject(new Error("无法读取完整音频用于音箱转码"));
+          return;
+        }
+        resolve(response);
+      },
+    );
+    req.on("error", reject);
     req.end();
   });
 }

@@ -32,7 +32,7 @@ The GHCR image includes FFmpeg and supports Linux `amd64` and `arm64`. Docker se
 ```bash
 docker run -d --name superai --restart unless-stopped \
   -p 8787:8787 -p 8788:8788 -v superai-data:/data \
-  ghcr.io/taoke-one/superai:0.1.12
+  ghcr.io/taoke-one/superai:0.1.13
 ```
 
 Settings, playlists, and the key live in the `superai-data` volume. [Docker Hub](https://hub.docker.com/r/taokeone/superai) · [GitHub Container Registry](https://github.com/TaoKe-One/superai/pkgs/container/superai). Use the GHCR image for this version once it appears in GitHub Releases. Until then, build this checkout with `docker compose up -d --build`. Docker Hub is an optional mirror after synchronization.
@@ -42,7 +42,7 @@ Settings, playlists, and the key live in the `superai-data` volume. [Docker Hub]
 You can also pull from GitHub or use the same reference in the run command above.
 
 ```bash
-docker pull ghcr.io/taoke-one/superai:0.1.12
+docker pull ghcr.io/taoke-one/superai:0.1.13
 ```
 
 ### Option 2 — Docker Compose
@@ -52,7 +52,7 @@ Create `compose.yaml` in your deployment directory with the following contents.
 ```yaml
 services:
   superai:
-    image: ghcr.io/taoke-one/superai:0.1.12
+    image: ghcr.io/taoke-one/superai:0.1.13
     restart: unless-stopped
     ports:
       - "8787:8787"
@@ -76,7 +76,7 @@ If a speaker still stays at 0 seconds, check that it can reach the deployment ho
 
 ### Option 3 — Command line
 
-Download **Source code** for your chosen version from GitHub Releases, or clone the repository. Run the commands below in the project root. Install Node.js 22.6+ (a supported Node.js LTS version is recommended) and npm. Install `unzip` for in-app updates. For WebDAV audio that requires transcoding, install FFmpeg and add it to `PATH`. [Stable releases](https://github.com/TaoKe-One/superai/releases)
+Download **Source code** for your chosen version from GitHub Releases, or clone the repository. Run the commands below in the project root. Install Node.js 22.6+ (a supported Node.js LTS version is recommended) and npm. Install `unzip` for in-app updates. Install FFmpeg and add it to `PATH` for WebDAV transcoding or QQ Music compatibility transcoding on Xiaomi Speaker Play. [Stable releases](https://github.com/TaoKe-One/superai/releases)
 
 ```bash
 cp .env.example .env
