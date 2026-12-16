@@ -80,7 +80,12 @@ export function catalogFixture(input) {
         })),
         itemList: [{ searchWord: "晴天" }, { searchWord: "周杰伦" }],
       },
-      result: { playlistCount: 1, playlists: [list] },
+      result: {
+        songCount: wySongs.length,
+        songs: wySongs,
+        playlistCount: 1,
+        playlists: [list],
+      },
       songs: wySongs,
       privileges: wySongs.map(({ id }) => ({ id, maxbr: 320000 })),
     };

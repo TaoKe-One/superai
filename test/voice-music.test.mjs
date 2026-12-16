@@ -526,8 +526,9 @@ async function onlineSongSetup(
       const qq =
         catalog["music.search.SearchCgiService"].data.body.song.list[0];
       modifyQq?.(qq);
-    } else if (url.hostname.endsWith("163.com")) searched.push("wy");
-    else if (url.hostname.includes("kugou")) searched.push("kg");
+    } else if (url.hostname.endsWith("163.com")) {
+      if (url.pathname.includes("search")) searched.push("wy");
+    } else if (url.hostname.includes("kugou")) searched.push("kg");
     else if (url.hostname.includes("kuwo")) searched.push("kw");
     else if (url.hostname.includes("migu")) searched.push("mg");
     else assert.fail("unexpected catalog host " + url.hostname);

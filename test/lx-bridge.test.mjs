@@ -764,3 +764,70 @@ test("volume drag skips intermediate values and ignores stale playback polls", a
   assert.equal(player.volume, 0.4);
   assert.deepEqual(calls, [15, 40]);
 });
+
+test("known catalog pages retry transient emptiness and reject persistent missing pages without truncating the queue", async () => {
+  for (const transient of [true, false]) {
+    const elements = new Map(),
+      calls = [],
+      casts = [];
+    let second = 0;
+    const context = {
+      document: {
+        addEventListener() {},
+        querySelector(id) {
+          if (!elements.has(id)) elements.set(id, { addEventListener() {} });
+          return elements.get(id);
+        },
+      },
+      window: { addEventListener() {} },
+      setInterval() {},
+      clearInterval() {},
+      AbortSignal,
+      AbortController,
+      async fetch(path, options) {
+        const request = options.body && JSON.parse(options.body);
+        let data = {};
+        if (path === "/api/lx/catalog") {
+          calls.push(request.page);
+          const empty = request.page === 2 && (!transient || ++second === 1);
+          data = {
+            list: empty ? [] : [track(String(request.page))],
+            total: empty ? 0 : 3,
+            page_size: 1,
+            has_more: !empty && request.page < 3,
+          };
+        }
+        if (path === "/api/lx/player/play") casts.push(request);
+        if (path === "/api/playback/state")
+          data = {
+            playbackQueue: { tracks: [track("original")], currentIndex: 0 },
+          };
+        return { ok: true, json: async () => data };
+      },
+    };
+    vm.runInNewContext(code, context);
+    const bridge = context.SpeakerLX;
+    const player = bridge.player({
+      stopCastHeartbeat() {},
+      beginLoading() {},
+      endLoading() {},
+    });
+    const load = bridge.onlineTrackLoader({ page: 1 });
+    assert.equal(
+      await player.playContext([track("1")], 0, (signal) =>
+        load(signal, () => true),
+      ),
+      transient,
+    );
+    assert.equal(calls.filter((page) => page === 2).length, 2);
+    if (transient)
+      assert.deepEqual(
+        casts[0].tracks.map((t) => t.id),
+        ["1", "2", "3"],
+      );
+    else {
+      assert.equal(casts.length, 0);
+      assert.equal(player.playlist[0].id, "original");
+    }
+  }
+});

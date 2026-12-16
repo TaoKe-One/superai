@@ -9,6 +9,7 @@ const context = new AsyncLocalStorage<{
   fetchImpl?: typeof fetch;
   signal: AbortSignal;
 }>();
+export const currentLxSignal = () => context.getStore()?.signal;
 const DOH_TIMEOUT_MS = 1500;
 const DOH_RETRY_DELAY_MS = 30_000;
 let dohRetryAfter = 0;

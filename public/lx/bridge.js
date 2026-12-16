@@ -126,11 +126,26 @@
     const seenPages = new Set();
     const controller = new AbortController();
     const active = AbortSignal.any([signal, controller.signal]);
-    const loadPage = (page) => api(path, "POST", { ...request, page }, active);
+    let knownPages;
+    const loadPage = async (page) => {
+      let result = await api(path, "POST", { ...request, page }, active);
+      if (
+        knownPages &&
+        page <= knownPages &&
+        !(result.items ?? result.list)?.length
+      )
+        result = await api(path, "POST", { ...request, page }, active);
+      return result;
+    };
     let pageStart;
     const appendPage = (page, result) => {
       const items = result.items ?? result.list;
-      const hasMore = result.hasMore ?? result.has_more;
+      const hasMore =
+        result.hasMore ??
+        result.has_more ??
+        (knownPages ? page < knownPages : false);
+      if (!Array.isArray(items) || (!items.length && knownPages))
+        throw new Error("列表分页返回缺失的数据，无法建立完整队列，请重试");
       const fingerprint = JSON.stringify(items.map(trackIdentity));
       if (seenPages.has(fingerprint) || (!items.length && hasMore))
         throw new Error("列表分页返回重复或缺失的数据，无法建立完整队列");
@@ -141,19 +156,20 @@
     };
     try {
       let result = await loadPage(1);
+      const total = Number(result.total);
+      const size = Number(result.page_size ?? result.pageSize);
+      if (
+        Number.isSafeInteger(total) &&
+        total > 0 &&
+        Number.isSafeInteger(size) &&
+        size > 0
+      )
+        knownPages = Math.ceil(total / size);
       if (!appendPage(1, result)) return { tracks, pageStart };
       for (let page = 2; ;) {
         // Known totals allow bounded parallel reads. Preserve page order and
         // validate the complete result before replacing the current queue.
-        const total = Number(result.total);
-        const size = Number(result.page_size ?? result.pageSize);
-        const remaining =
-          Number.isSafeInteger(total) &&
-          total > 0 &&
-          Number.isSafeInteger(size) &&
-          size > 0
-            ? Math.ceil(total / size) - page + 1
-            : 1;
+        const remaining = knownPages ? knownPages - page + 1 : 1;
         const count = Math.max(1, Math.min(4, remaining));
         const batch = await Promise.all(
           Array.from({ length: count }, (_, offset) => loadPage(page + offset)),

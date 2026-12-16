@@ -9,7 +9,7 @@ GHCR 镜像内置 FFmpeg，包含 Linux `amd64` 和 `arm64` 两个版本。Docke
 ```bash
 docker run -d --name superai --restart unless-stopped \
   -p 8787:8787 -p 8788:8788 -v superai-data:/data \
-  ghcr.io/taoke-one/superai:0.1.14
+  ghcr.io/taoke-one/superai:0.1.15
 ```
 
 配置、歌单和密钥保存在 `superai-data` 数据卷。[Docker Hub](https://hub.docker.com/r/taokeone/superai) · [GitHub Container Registry](https://github.com/TaoKe-One/superai/pkgs/container/superai)。此版本在 GitHub Releases 发布后可从 GHCR 拉取。发布前可在源码目录运行 `docker compose up -d --build`。Docker Hub 仅作为同步完成后的可选地址。
@@ -19,7 +19,7 @@ docker run -d --name superai --restart unless-stopped \
 也可以直接拉取 GitHub 镜像，或将上面的镜像名替换为同一地址。
 
 ```bash
-docker pull ghcr.io/taoke-one/superai:0.1.14
+docker pull ghcr.io/taoke-one/superai:0.1.15
 ```
 
 ## Docker Compose
@@ -29,7 +29,7 @@ docker pull ghcr.io/taoke-one/superai:0.1.14
 ```yaml
 services:
   superai:
-    image: ghcr.io/taoke-one/superai:0.1.14
+    image: ghcr.io/taoke-one/superai:0.1.15
     restart: unless-stopped
     ports:
       - "8787:8787"
@@ -50,7 +50,7 @@ docker compose up -d
 也可在源码目录使用仓库内的 Compose 文件。已有部署请沿用原 Compose 项目与数据卷。
 
 ```bash
-PUBLISH_HOST=0.0.0.0 SUPERAI_IMAGE=ghcr.io/taoke-one/superai:0.1.14 docker compose up -d --no-build --pull always
+PUBLISH_HOST=0.0.0.0 SUPERAI_IMAGE=ghcr.io/taoke-one/superai:0.1.15 docker compose up -d --no-build --pull always
 ```
 
 可把 `SUPERAI_IMAGE` 保存到 `.env`，需要升级时更换版本标签，再执行 `docker compose up -d --no-build --pull always`。如果要从本地源码构建，移除 `SUPERAI_IMAGE` 后执行 `docker compose up -d --build`。
@@ -109,7 +109,7 @@ README 中的 Docker 和 Docker Compose 快速部署示例将端口发布到宿�
 docker stop superai && docker rename superai superai-local && \
 docker run -d --name superai --restart unless-stopped \
   -p 192.168.1.10:8787:8787 -p 192.168.1.10:8788:8788 -v superai-data:/data \
-  ghcr.io/taoke-one/superai:0.1.14
+  ghcr.io/taoke-one/superai:0.1.15
 ```
 
 使用仓库自带的 Compose 配置时，在原项目的 `.env` 中将 `PUBLISH_HOST` 设为 `0.0.0.0` 或部署机的局域网 IP，再执行 `docker compose up -d`。使用 README 的独立 Compose 示例时，直接修改 `ports`。使用 Node.js 时，设置 `HOST` 后重启。

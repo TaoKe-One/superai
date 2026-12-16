@@ -12,6 +12,12 @@ In **Player → Music Sources**, check that the source is enabled, supports the 
 
 Starting with v0.1.6, SuperAI handles common DNS changes automatically. After turning off a proxy, online music remains reachable if the host's system DNS returns public addresses. If the log reports Fake-IP and says it could not obtain a usable public address, check that the host can resolve public addresses through system DNS or reach the encrypted resolver. [DNS for online music](deployment.en.md#dns-for-online-music)
 
+## NetEase search reports try max num or cannot build a playback queue
+
+Update to v0.1.15 or later. NetEase song and playlist searches use its web endpoint and retain song IDs and playback metadata. Detail enrichment waits up to two seconds and preserves search results if it fails. The upstream end marker takes precedence over the estimated total, preventing requests beyond the last page from repeating the first page. KuGou retries an empty response once using web search parameters. Persistent missing pages leave the existing queue intact and report an error.
+
+Successful search confirms catalog access. If a source returns invalid audio or times out, check its platform sample results and playback logs. Availability can vary across platforms and recordings.
+
 ## A track plays in the browser but the speaker stays silent
 
 Confirm the target speaker is online under **Speaker Devices**. For private library casts, set a platform URL reachable from the speaker using the host's LAN address and published port. If the cast is accepted and playback progress stays at zero, check whether the speaker can reach the audio URL. If some QQ Music links repeatedly leave a Xiaomi Speaker Play (L05C) at zero, try the song URL relay. Adding its Docker port mapping requires recreating the container with the original data volume. [Audio relay setup](deployment.en.md#cast-accepted-but-no-audio)

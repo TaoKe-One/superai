@@ -10,6 +10,8 @@ if (!official || !plugin)
   );
 const base = resolve(official, "src/renderer/utils");
 const common = resolve(official, "src/common/utils/lyricUtils");
+// Production search repairs live in src/music/lx/search.ts. The catalog composes
+// them with these imported adapters, so reimporting does not overwrite repairs.
 const output = resolve("vendor/lx-music");
 const destination = (path) =>
   path.startsWith(common + "/")

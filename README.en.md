@@ -32,7 +32,7 @@ The GHCR image includes FFmpeg and supports Linux `amd64` and `arm64`. Docker se
 ```bash
 docker run -d --name superai --restart unless-stopped \
   -p 8787:8787 -p 8788:8788 -v superai-data:/data \
-  ghcr.io/taoke-one/superai:0.1.14
+  ghcr.io/taoke-one/superai:0.1.15
 ```
 
 Settings, playlists, and the key live in the `superai-data` volume. [Docker Hub](https://hub.docker.com/r/taokeone/superai) · [GitHub Container Registry](https://github.com/TaoKe-One/superai/pkgs/container/superai). Use the GHCR image for this version once it appears in GitHub Releases. Until then, build this checkout with `docker compose up -d --build`. Docker Hub is an optional mirror after synchronization.
@@ -42,7 +42,7 @@ Settings, playlists, and the key live in the `superai-data` volume. [Docker Hub]
 You can also pull from GitHub or use the same reference in the run command above.
 
 ```bash
-docker pull ghcr.io/taoke-one/superai:0.1.14
+docker pull ghcr.io/taoke-one/superai:0.1.15
 ```
 
 ### Option 2 — Docker Compose
@@ -52,7 +52,7 @@ Create `compose.yaml` in your deployment directory with the following contents.
 ```yaml
 services:
   superai:
-    image: ghcr.io/taoke-one/superai:0.1.14
+    image: ghcr.io/taoke-one/superai:0.1.15
     restart: unless-stopped
     ports:
       - "8787:8787"

@@ -1,7 +1,7 @@
 import kwSearch from "../../../vendor/lx-music/musicSdk/kw/musicSearch.js";
 import kgSearch from "../../../vendor/lx-music/musicSdk/kg/musicSearch.js";
 import txSearch from "../../../vendor/lx-music/musicSdk/tx/musicSearch.js";
-import wySearch from "../../../vendor/lx-music/musicSdk/wy/musicSearch.js";
+import { wySongSearch, wyPlaylistSearch, kgMusicSearch } from "./search.ts";
 import mgSearch from "../../../vendor/lx-music/musicSdk/mg/musicSearch.js";
 import kwList from "../../../vendor/lx-music/musicSdk/kw/songList.js";
 import kgList from "../../../vendor/lx-music/musicSdk/kg/songList.js";
@@ -29,9 +29,19 @@ import { isLxPlatform, type LxPlatform } from "./platforms.ts";
 export { PLATFORMS, type LxPlatform } from "./platforms.ts";
 const modules: Record<string, Record<string, any>> = {
   kw: { search: kwSearch, list: kwList, hot: kwHot, board: kwBoard },
-  kg: { search: kgSearch, list: kgList, hot: kgHot, board: kgBoard },
+  kg: {
+    search: { ...kgSearch, musicSearch: kgMusicSearch },
+    list: kgList,
+    hot: kgHot,
+    board: kgBoard,
+  },
   tx: { search: txSearch, list: txList, hot: txHot, board: txBoard },
-  wy: { search: wySearch, list: wyList, hot: wyHot, board: wyBoard },
+  wy: {
+    search: wySongSearch,
+    list: { ...wyList, search: wyPlaylistSearch },
+    hot: wyHot,
+    board: wyBoard,
+  },
   mg: { search: mgSearch, list: mgList, hot: mgHot, board: mgBoard },
 };
 const lyricModules: Record<string, any> = {
@@ -139,7 +149,7 @@ export class LxCatalog {
         page,
         page_size: limit,
         returned_count: result.list.length,
-        has_more: page * limit < Number(result.total || 0),
+        has_more: result.has_more ?? page * limit < Number(result.total || 0),
       };
     }
     return result;
@@ -167,7 +177,8 @@ export class LxCatalog {
       page,
       page_size: result.limit ?? 30,
       returned_count: list.length,
-      has_more: page * (result.limit ?? 30) < (result.total ?? 0),
+      has_more:
+        result.has_more ?? page * (result.limit ?? 30) < (result.total ?? 0),
     };
   }
 }
