@@ -36,6 +36,8 @@ When you ask to hear an artist’s music or popular songs, SuperAI queues up to 
 
 ## Playback and casting
 
+SuperAI builds the complete queue before starting a paginated list. When the catalog supplies a total and page size, it reads up to four pages concurrently and merges them in page order to reduce waiting. It reads pages sequentially when that metadata is absent. A page failure preserves the previous queue and displays an error. Source resolution, compatibility conversion, and the speaker's own buffering can still add startup time.
+
 Use a voice command to switch between sequential play, queue repeat, track repeat, and shuffle. Browser and speaker playback share the current mode. A mode change applies when the current queue advances.
 
 - Double-click a track row in search, charts, a private library, recent plays, or a playlist to start the current list at that track. The player mode controls what plays next.

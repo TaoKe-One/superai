@@ -201,6 +201,179 @@ test("paged playback keeps the clicked occurrence and never sends an incomplete 
   );
 });
 
+test("large paged queues load at most four pages together and preserve order and duplicate occurrences", async () => {
+  for (const privateCatalog of [false, true]) {
+    const elements = new Map(),
+      calls = [],
+      casts = [];
+    let active = 0,
+      maximum = 0,
+      release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const pages = Array.from({ length: 9 }, (_, i) => [
+      track(String(i)),
+      track("same"),
+    ]);
+    const context = {
+      document: {
+        addEventListener() {},
+        querySelector(id) {
+          if (!elements.has(id)) elements.set(id, { addEventListener() {} });
+          return elements.get(id);
+        },
+      },
+      window: { addEventListener() {} },
+      setInterval() {},
+      clearInterval() {},
+      AbortSignal,
+      AbortController,
+      async fetch(path, options) {
+        const request = options.body && JSON.parse(options.body);
+        let data = {};
+        if (
+          path ===
+          (privateCatalog ? "/api/music/services/browse" : "/api/lx/catalog")
+        ) {
+          calls.push(request.page);
+          active++;
+          maximum = Math.max(maximum, active);
+          if (request.page > 1 && request.page <= 5) await gate;
+          // Complete later pages first, as real independent requests can do.
+          if (request.page % 2 === 0) await flush();
+          active--;
+          data = privateCatalog
+            ? {
+                items: pages[request.page - 1],
+                hasMore: request.page < 9,
+                total: 18,
+                pageSize: 2,
+              }
+            : {
+                list: pages[request.page - 1],
+                has_more: request.page < 9,
+                total: 18,
+                page_size: 2,
+              };
+        }
+        if (path === "/api/lx/player/play") casts.push(request);
+        if (path === "/api/playback/state")
+          data = {
+            playbackQueue: { tracks: [], currentIndex: -1 },
+            playbackMode: "order",
+          };
+        return { ok: true, json: async () => data };
+      },
+    };
+    vm.runInNewContext(code, context);
+    const bridge = context.SpeakerLX;
+    const player = bridge.player({
+      stopCastHeartbeat() {},
+      beginLoading() {},
+      endLoading() {},
+    });
+    const load = privateCatalog
+      ? (signal) => bridge.privateTracks({ page: 5 }, signal, () => true)
+      : (signal) => bridge.onlineTrackLoader({ page: 5 })(signal, () => true);
+    const playing = player.playContext(pages[4], 1, load);
+    try {
+      for (let i = 0; i < 10; i++) await flush();
+      assert.deepEqual(calls, [1, 2, 3, 4, 5]);
+      assert.equal(maximum, 4);
+      assert.equal(casts.length, 0);
+    } finally {
+      release();
+    }
+    assert.equal(await playing, true);
+    assert.equal(maximum, 4);
+    assert.deepEqual(calls, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(
+      casts[0].tracks.map((song) => song.id),
+      pages.flat().map((song) => song.id),
+    );
+    assert.equal(casts[0].index, 9);
+    assert.equal(player.playMode, "singlePlay");
+  }
+});
+
+test("a failed parallel page cancels siblings and keeps the existing queue", async () => {
+  const elements = new Map(),
+    pending = [],
+    casts = [];
+  let rejectPage;
+  const failure = new Promise((_, reject) => {
+    rejectPage = reject;
+  });
+  const context = {
+    document: {
+      addEventListener() {},
+      querySelector(id) {
+        if (!elements.has(id)) elements.set(id, { addEventListener() {} });
+        return elements.get(id);
+      },
+    },
+    window: { addEventListener() {} },
+    setInterval() {},
+    clearInterval() {},
+    AbortSignal,
+    AbortController,
+    async fetch(path, options) {
+      const body = options.body && JSON.parse(options.body);
+      if (path === "/api/lx/player/play") casts.push(body);
+      if (path === "/api/lx/catalog") {
+        if (body.page === 2) await failure;
+        else if (body.page > 2)
+          await new Promise((resolve, reject) => {
+            pending.push(options.signal);
+            options.signal.addEventListener(
+              "abort",
+              () => reject(options.signal.reason),
+              { once: true },
+            );
+          });
+        return {
+          ok: true,
+          json: async () => ({
+            list: [track("first")],
+            total: 9,
+            page_size: 1,
+            has_more: true,
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          playbackQueue: { tracks: [track("original")], currentIndex: 0 },
+        }),
+      };
+    },
+  };
+  vm.runInNewContext(code, context);
+  const bridge = context.SpeakerLX;
+  const player = bridge.player({
+    stopCastHeartbeat() {},
+    beginLoading() {},
+    endLoading() {},
+  });
+  const load = bridge.onlineTrackLoader({ page: 1 });
+  const playing = player.playContext([track("first")], 0, (signal) =>
+    load(signal, () => true),
+  );
+  for (let i = 0; i < 10; i++) await flush();
+  assert.equal(pending.length, 3);
+  rejectPage(new Error("page unavailable"));
+  assert.equal(await playing, false);
+  assert.ok(pending.every((signal) => signal.aborted));
+  assert.equal(casts.length, 0);
+  assert.equal(player.playlist[0].id, "original");
+  assert.match(
+    elements.get("#sp-lx-error-message").textContent,
+    /page unavailable/,
+  );
+});
+
 test("catalog switching preserves the player and blocks online browsing in private mode", async () => {
   const elements = new Map();
   const calls = [];

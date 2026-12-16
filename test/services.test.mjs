@@ -197,6 +197,7 @@ test("private artist search is paged and large discographies only fetch the requ
   const first = await browse({});
   assert.equal(first.status, 200);
   assert.equal(first.body.items.length, 50);
+  assert.equal(first.body.pageSize, 50);
   assert.equal(first.body.hasMore, true);
   const next = await browse({ page: 2 });
   assert.equal(next.body.items.length, 7);
@@ -210,6 +211,7 @@ test("private artist search is paged and large discographies only fetch the requ
   assert.equal(page.status, 200);
   assert.equal(page.body.items.at(-1).id, "song-49");
   assert.equal(page.body.hasMore, true);
+  assert.equal(page.body.pageSize, 50);
   assert.ok(fetched.length < 12);
   fetched.length = 0;
   const pageTwo = await browse({ collectionId, page: 2 });

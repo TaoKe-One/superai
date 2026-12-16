@@ -124,9 +124,11 @@
   async function catalogTracks(path, request, signal, matches) {
     const tracks = [];
     const seenPages = new Set();
+    const controller = new AbortController();
+    const active = AbortSignal.any([signal, controller.signal]);
+    const loadPage = (page) => api(path, "POST", { ...request, page }, active);
     let pageStart;
-    for (let page = 1; ; page++) {
-      const result = await api(path, "POST", { ...request, page }, signal);
+    const appendPage = (page, result) => {
       const items = result.items ?? result.list;
       const hasMore = result.hasMore ?? result.has_more;
       const fingerprint = JSON.stringify(items.map(trackIdentity));
@@ -135,7 +137,33 @@
       seenPages.add(fingerprint);
       if (page === (request.page ?? 1)) pageStart = tracks.length;
       tracks.push(...items.filter(matches));
-      if (!hasMore) return { tracks, pageStart };
+      return hasMore;
+    };
+    try {
+      let result = await loadPage(1);
+      if (!appendPage(1, result)) return { tracks, pageStart };
+      for (let page = 2; ;) {
+        // Known totals allow bounded parallel reads. Preserve page order and
+        // validate the complete result before replacing the current queue.
+        const total = Number(result.total);
+        const size = Number(result.page_size ?? result.pageSize);
+        const remaining =
+          Number.isSafeInteger(total) &&
+          total > 0 &&
+          Number.isSafeInteger(size) &&
+          size > 0
+            ? Math.ceil(total / size) - page + 1
+            : 1;
+        const count = Math.max(1, Math.min(4, remaining));
+        const batch = await Promise.all(
+          Array.from({ length: count }, (_, offset) => loadPage(page + offset)),
+        );
+        for (result of batch) {
+          if (!appendPage(page++, result)) return { tracks, pageStart };
+        }
+      }
+    } finally {
+      controller.abort();
     }
   }
   const song = (track) => ({

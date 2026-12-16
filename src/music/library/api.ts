@@ -1,7 +1,7 @@
 import type { JsonStore } from "../../storage/store.ts";
 import type { PlaybackService } from "../../playback/service.ts";
 import { MusicServices } from "./service.ts";
-import { LibraryAdapter } from "./adapters.ts";
+import { LibraryAdapter, PAGE_SIZE } from "./adapters.ts";
 import { normalizeMusicServices, publicMusicServices } from "./config.ts";
 
 export async function musicServicesApi(
@@ -48,12 +48,19 @@ export async function musicServicesApi(
       typeof body.query === "string" ? body.query.trim().slice(0, 500) : "";
     if (!Number.isInteger(page) || page < 1 || page > 1000)
       throw new Error("页码无效");
-    if (body.kind === "songs") return music.browse(id, query, page);
+    if (body.kind === "songs")
+      return { ...(await music.browse(id, query, page)), pageSize: PAGE_SIZE };
     if (!["playlists", "albums", "artists"].includes(body.kind))
       throw new Error("音乐目录类型无效");
-    return body.collectionId
-      ? music.collectionTracks(id, body.kind, text(body.collectionId), page)
-      : music.collections(id, body.kind, page, query);
+    const result = body.collectionId
+      ? await music.collectionTracks(
+          id,
+          body.kind,
+          text(body.collectionId),
+          page,
+        )
+      : await music.collections(id, body.kind, page, query);
+    return { ...result, pageSize: PAGE_SIZE };
   }
   if (path === "/play" && method === "POST") {
     const deviceId = store.snapshot().config.selectedDeviceId;

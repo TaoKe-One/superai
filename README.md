@@ -32,7 +32,7 @@ GHCR 镜像内置 FFmpeg，包含 Linux `amd64` 和 `arm64` 两个版本。Docke
 ```bash
 docker run -d --name superai --restart unless-stopped \
   -p 8787:8787 -p 8788:8788 -v superai-data:/data \
-  ghcr.io/taoke-one/superai:0.1.13
+  ghcr.io/taoke-one/superai:0.1.14
 ```
 
 配置、歌单和密钥保存在 `superai-data` 数据卷。[Docker Hub](https://hub.docker.com/r/taokeone/superai) · [GitHub Container Registry](https://github.com/TaoKe-One/superai/pkgs/container/superai)。此版本在 GitHub Releases 发布后可从 GHCR 拉取。发布前可在源码目录运行 `docker compose up -d --build`。Docker Hub 仅作为同步完成后的可选地址。
@@ -42,7 +42,7 @@ docker run -d --name superai --restart unless-stopped \
 也可以直接拉取 GitHub 镜像，或将上面的镜像名替换为同一地址。
 
 ```bash
-docker pull ghcr.io/taoke-one/superai:0.1.13
+docker pull ghcr.io/taoke-one/superai:0.1.14
 ```
 
 ### 方式二：Docker Compose
@@ -52,7 +52,7 @@ docker pull ghcr.io/taoke-one/superai:0.1.13
 ```yaml
 services:
   superai:
-    image: ghcr.io/taoke-one/superai:0.1.13
+    image: ghcr.io/taoke-one/superai:0.1.14
     restart: unless-stopped
     ports:
       - "8787:8787"
