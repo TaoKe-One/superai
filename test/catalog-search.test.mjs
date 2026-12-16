@@ -113,9 +113,15 @@ test("NetEase distinguishes upstream errors from empty results and respects canc
     await assert.rejects(catalog.search("wy", "Song"), /网易云/);
   }
   const catalog = new LxCatalog(async () => new Promise(() => {}));
-  await assert.rejects(
-    catalog.search("wy", "Song", 1, "song", AbortSignal.timeout(20)),
-  );
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20);
+  try {
+    await assert.rejects(
+      catalog.search("wy", "Song", 1, "song", controller.signal),
+    );
+  } finally {
+    clearTimeout(timer);
+  }
   const empty = new LxCatalog(async () =>
     Response.json({ code: 200, result: { songCount: 0 } }),
   );
