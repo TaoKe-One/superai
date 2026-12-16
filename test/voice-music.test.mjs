@@ -497,6 +497,7 @@ async function onlineSongSetup(
     mediaResponse,
     firstWorks = false,
     platforms = ["wy", "tx"],
+    qualities = ["128k"],
   } = {},
 ) {
   const store = await setup(t);
@@ -536,7 +537,7 @@ async function onlineSongSetup(
   const sources = Object.fromEntries(
     platforms.map((platform) => [
       platform,
-      { actions: ["musicUrl"], qualitys: ["128k"] },
+      { actions: ["musicUrl"], qualitys: qualities },
     ]),
   );
   await lx.importScript(
@@ -549,7 +550,13 @@ async function onlineSongSetup(
 }
 
 test("a failed catalog recording falls back to the same recording using the other catalog's song ID", async (t) => {
-  const { store, fetchImpl, searched, probes } = await onlineSongSetup(t);
+  const { store, fetchImpl, searched, probes } = await onlineSongSetup(t, {
+    qualities: ["flac24bit", "flac"],
+  });
+  await store.update(({ config }) => {
+    config.lxQuality = "flac24bit";
+    config.lxQualityFallback = false;
+  });
   const phrase = "播放《晴天》";
   const intent = await new IntentRouter().route(phrase);
   const deviceCommands = [],
@@ -569,10 +576,14 @@ test("a failed catalog recording falls back to the same recording using the othe
   assert.equal(result.track.sourceId, "lx-tx");
   assert.equal(result.resolution.platform, "tx");
   assert.deepEqual(
-    result.resolution.attempts.map((item) => [item.platform, item.ok]),
+    result.resolution.attempts.map((item) => [
+      item.platform,
+      item.quality,
+      item.ok,
+    ]),
     [
-      ["wy", false],
-      ["tx", true],
+      ["wy", "flac24bit", false],
+      ["tx", "flac", true],
     ],
   );
   assert.equal(result.music.lxCandidates, undefined);

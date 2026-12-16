@@ -16,9 +16,15 @@ import { createHash } from "node:crypto";
 const queueLocks = new WeakMap<JsonStore, Map<string, Promise<void>>>();
 const volumeLocks = new WeakMap<JsonStore, Map<string, Promise<void>>>();
 const POLL_INTERVAL_MS = 3000;
+type ResolveTrack = (
+  track: MusicTrack,
+  signal?: AbortSignal,
+  speakerHardware?: string,
+) => Promise<string | PlaybackResolution>;
 type ResolveFirstPlayable = (
   tracks: MusicTrack[],
   signal?: AbortSignal,
+  speakerHardware?: string,
 ) => Promise<{ index: number; resolution: PlaybackResolution }>;
 type SpeechPause = {
   deviceId: string;
@@ -32,10 +38,7 @@ type SpeechPause = {
 export class PlaybackService {
   private readonly store: JsonStore;
   private readonly miot: MiotClient;
-  private readonly resolveTrack: (
-    track: MusicTrack,
-    signal?: AbortSignal,
-  ) => Promise<string | PlaybackResolution>;
+  private readonly resolveTrack: ResolveTrack;
   private readonly scopeDeviceId?: string;
   private readonly resolveFirstPlayable?: ResolveFirstPlayable;
   private readonly logs?: RuntimeLog;
@@ -65,10 +68,7 @@ export class PlaybackService {
   constructor(
     store: JsonStore,
     miot: MiotClient,
-    resolveTrack?: (
-      track: MusicTrack,
-      signal?: AbortSignal,
-    ) => Promise<string | PlaybackResolution>,
+    resolveTrack?: ResolveTrack,
     scopeDeviceId?: string,
     resolveFirstPlayable?: ResolveFirstPlayable,
     logs?: RuntimeLog,
@@ -760,6 +760,10 @@ export class PlaybackService {
       throw new Error("队列中没有这首歌曲");
     checkExecution(context);
     const resolvingAt = Date.now();
+    const device = this.store.device(deviceId);
+    const hardware = (device?.hardware || device?.model || "")
+      .trim()
+      .toUpperCase();
     let track = tracks[index];
     let resolved: string | PlaybackResolution;
     if (track.lx && alternates && this.resolveFirstPlayable) {
@@ -768,6 +772,7 @@ export class PlaybackService {
       const winner = await this.resolveFirstPlayable(
         candidates,
         context?.signal,
+        hardware,
       );
       track = candidates[winner.index];
       resolved = winner.resolution;
@@ -782,6 +787,7 @@ export class PlaybackService {
             : undefined,
         },
         context?.signal,
+        hardware,
       );
     }
     if (isCurrent && !isCurrent()) return;
@@ -810,12 +816,6 @@ export class PlaybackService {
       });
       state.config.playbackHistory = state.config.playbackHistory.slice(0, 200);
     });
-    const device = this.config().devices.find(
-      (item) => item.deviceId === deviceId,
-    );
-    const hardware = (device?.hardware || device?.model || "")
-      .trim()
-      .toUpperCase();
     const duration = track.durationSeconds ?? 0;
     this.session = {
       deviceId,

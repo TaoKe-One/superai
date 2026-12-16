@@ -16,6 +16,8 @@ Starting with v0.1.6, SuperAI handles common DNS changes automatically. After tu
 
 Confirm the target speaker is online under **Speaker Devices**. For private library casts, set a platform URL reachable from the speaker using the host's LAN address and published port. If the cast is accepted and playback progress stays at zero, check whether the speaker can reach the audio URL. If some QQ Music links repeatedly leave a Xiaomi Speaker Play (L05C) at zero, try the song URL relay. Adding its Docker port mapping requires recreating the container with the original data volume. [Audio relay setup](deployment.en.md#cast-accepted-but-no-audio)
 
+Starting with v0.1.11, SuperAI skips the source's `flac24bit` tier when casting QQ Music to Xiaomi Speaker Play (L05C). If that tier is preferred, the cast starts with regular `flac` or another compatible tier offered by the source. Enable quality fallback to try lower tiers if resolution fails. Browser playback and other speaker models keep their existing quality selection. On older versions, if the logs show that the speaker fetched the track but progress stays at zero, open **Player → Music Sources → Speaker Preferred Quality** and try `flac`, `320k`, or `128k`.
+
 ## No speakers appear after QR sign-in
 
 Confirm the phone and SuperAI use the same Xiaomi account, then refresh the device list under **Speaker Devices**. To collect further diagnostics, temporarily set `MIOT_LOGIN_DIAGNOSTICS=true` and turn it off after reproducing the issue.

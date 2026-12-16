@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { JsonStore, MiotDevice, StoredState } from "../storage/store.ts";
-import { musicPlaybackRequest } from "./playback.ts";
+import { musicPlaybackRequest, usesL05cQqCompatibility } from "./playback.ts";
 import {
   miotSpeechAction,
   miotWakeAction,
@@ -676,15 +676,13 @@ export class MiotClient {
           throw new Error("播放地址必须是有效的 HTTP 或 HTTPS URL");
         }
         const device = this.store.device(deviceId);
+        const hardware = device?.hardware || device?.model || "";
         calls = [
           musicPlaybackRequest(
-            device?.hardware || device?.model || "",
+            hardware,
             this.playbackUrl?.(
               args.url,
-              args.platform === "tx" &&
-                (device?.hardware || device?.model || "")
-                  .trim()
-                  .toUpperCase() === "L05C",
+              usesL05cQqCompatibility(hardware, args.platform),
             ) ?? args.url,
           ),
         ];

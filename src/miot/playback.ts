@@ -25,6 +25,10 @@ const MUSIC_API_MODELS = new Set([
 ]);
 const MUSIC_AUDIO_ID = "1732418460076477549";
 
+export function usesL05cQqCompatibility(hardware: string, platform?: string) {
+  return platform === "tx" && hardware.trim().toUpperCase() === "L05C";
+}
+
 export function musicPlaybackRequest(hardware: string, url: string) {
   if (!MUSIC_API_MODELS.has(hardware.trim().toUpperCase()))
     return {

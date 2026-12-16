@@ -9,7 +9,7 @@ The GHCR image includes FFmpeg and supports Linux `amd64` and `arm64`. Docker se
 ```bash
 docker run -d --name superai --restart unless-stopped \
   -p 8787:8787 -p 8788:8788 -v superai-data:/data \
-  ghcr.io/taoke-one/superai:0.1.10
+  ghcr.io/taoke-one/superai:0.1.11
 ```
 
 Settings, playlists, and the key live in the `superai-data` volume. [Docker Hub](https://hub.docker.com/r/taokeone/superai) · [GitHub Container Registry](https://github.com/TaoKe-One/superai/pkgs/container/superai). Use the GHCR image for this version once it appears in GitHub Releases. Until then, build this checkout with `docker compose up -d --build`. Docker Hub is an optional mirror after synchronization.
@@ -19,7 +19,7 @@ Settings, playlists, and the key live in the `superai-data` volume. [Docker Hub]
 You can also pull from GitHub or use the same reference in the run command above.
 
 ```bash
-docker pull ghcr.io/taoke-one/superai:0.1.10
+docker pull ghcr.io/taoke-one/superai:0.1.11
 ```
 
 ## Docker Compose
@@ -29,7 +29,7 @@ Create `compose.yaml` in your deployment directory with the following contents.
 ```yaml
 services:
   superai:
-    image: ghcr.io/taoke-one/superai:0.1.10
+    image: ghcr.io/taoke-one/superai:0.1.11
     restart: unless-stopped
     ports:
       - "8787:8787"
@@ -50,7 +50,7 @@ docker compose up -d
 To use the Compose file included in the repository, run this in the project root. Existing installations should keep the same Compose project and data volume.
 
 ```bash
-PUBLISH_HOST=0.0.0.0 SUPERAI_IMAGE=ghcr.io/taoke-one/superai:0.1.10 docker compose up -d --no-build --pull always
+PUBLISH_HOST=0.0.0.0 SUPERAI_IMAGE=ghcr.io/taoke-one/superai:0.1.11 docker compose up -d --no-build --pull always
 ```
 
 You can save `SUPERAI_IMAGE` in `.env`. To upgrade, change its version tag and run `docker compose up -d --no-build --pull always`. For a local source build, remove `SUPERAI_IMAGE` and run `docker compose up -d --build`.
@@ -109,7 +109,7 @@ An existing container deployed with `-p 127.0.0.1:8787:8787` accepts connections
 docker stop superai && docker rename superai superai-local && \
 docker run -d --name superai --restart unless-stopped \
   -p 192.168.1.10:8787:8787 -p 192.168.1.10:8788:8788 -v superai-data:/data \
-  ghcr.io/taoke-one/superai:0.1.10
+  ghcr.io/taoke-one/superai:0.1.11
 ```
 
 For the repository Compose file, set `PUBLISH_HOST` to `0.0.0.0` or the host's LAN IP in the existing project's `.env`, then run `docker compose up -d`. With the standalone Compose example in the README, edit `ports` directly. For Node.js, set `HOST` and restart the process.
@@ -128,7 +128,7 @@ When upgrading an existing Docker deployment, keep its Compose project name and 
 
 First play the same song in the browser. If the speaker stays paused at 0 seconds, check that it can reach TCP `8788` on the Docker host. SuperAI gives the speaker an opaque URL and redirects it with HTTP 302 to the original signed audio URL. Tickets expire after 30 minutes or an app restart. The listener only serves song tickets.
 
-The v0.1.10 image starts the relay and the standard commands publish `8788`. Open `http://<host-LAN-IP>:8787` using the host's private IPv4 address and sign in once. That address is saved in `/data` for later voice requests and restarts. For a deployment accessed through a domain or reverse proxy, or if the published relay port differs from the listener, set `SPEAKER_RELAY_BASE_URL` to the speaker-reachable address, for example `http://192.168.1.10:8788`. Keep `8788` off Internet port forwarding. To bind it to a LAN interface, prefix the Docker mapping with that IP or set `SPEAKER_RELAY_PUBLISH_HOST` in the repository Compose configuration.
+The Docker image starts the relay and the standard commands publish `8788`. Open `http://<host-LAN-IP>:8787` using the host's private IPv4 address and sign in once. That address is saved in `/data` for later voice requests and restarts. For a deployment accessed through a domain or reverse proxy, or if the published relay port differs from the listener, set `SPEAKER_RELAY_BASE_URL` to the speaker-reachable address, for example `http://192.168.1.10:8788`. Keep `8788` off Internet port forwarding. To bind it to a LAN interface, prefix the Docker mapping with that IP or set `SPEAKER_RELAY_PUBLISH_HOST` in the repository Compose configuration.
 
 Download the runtime log in **Platform Settings**. Match `speaker_relay.issued` (ticket created) with `speaker_relay.get` (first GET) by `sequence`. For `speaker_relay.missing_address`, sign in via the host LAN IP and play again or set the base URL explicitly. If a ticket was issued but no GET arrived, check the address, published ports, firewall and Wi-Fi client isolation. If a GET arrived but playback stays at zero, try another source or 128k. The speaker still needs access to the upstream audio after the redirect.
 

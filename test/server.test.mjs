@@ -1090,6 +1090,151 @@ test("L05C playback APIs preserve the queue on rejection and replay saved songs 
   ]);
 });
 
+test("QQ casts use L05C compatible quality without changing browser or other speaker quality", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "superai-qq-quality-"));
+  const store = new JsonStore(dataDir);
+  await store.init();
+  await store.update(({ config }) => {
+    config.selectedDeviceId = "other";
+    config.devices = [
+      {
+        deviceId: "other",
+        name: "other",
+        hardware: "X08C",
+        model: "X08C",
+        presence: "online",
+      },
+      {
+        deviceId: "play",
+        name: "play",
+        hardware: "",
+        model: "l05c",
+        presence: "online",
+      },
+    ];
+    config.xiaomi = {
+      userId: "fixture",
+      passToken: store.encrypt("pass"),
+      serviceToken: store.encrypt("service"),
+      serviceTokenExpiresAt: Date.now() + 600_000,
+    };
+  });
+  const probes = [];
+  const casts = [];
+  const server = await createAppServer({
+    dataDir,
+    async fetchImpl(input, options) {
+      const url = new URL(input);
+      if (url.hostname === "audio.example") {
+        probes.push(url.pathname);
+        if (url.pathname === "/mixed/flac" && url.searchParams.has("fail"))
+          return new Response("unavailable", { status: 503 });
+        const format = url.pathname.includes("/flac") ? "fLaC" : "ID3";
+        return new Response(
+          Buffer.concat([Buffer.from(format), Buffer.alloc(2048)]),
+          { status: 206 },
+        );
+      }
+      const form = options.body;
+      assert.equal(form.get("method"), "player_play_music");
+      const music = JSON.parse(JSON.parse(form.get("message")).music);
+      casts.push([
+        form.get("deviceId"),
+        music.payload.audio_items[0].stream.url,
+      ]);
+      return Response.json({ code: 0, data: { code: 0 } });
+    },
+  });
+  t.after(async () => {
+    server.emit("close");
+    await server.flushLogs();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const setup = await requestApp(server, "/api/setup", "POST", {
+    password: "correct horse battery staple",
+  });
+  const cookie = setup.headers["set-cookie"].split(";", 1)[0];
+  const api = (path, method, body) =>
+    requestApp(server, "/api/lx" + path, method, body, cookie);
+  const importSource = async (name, qualitys) => {
+    const response = await api("/sources/import", "POST", {
+      script:
+        'lx.send("inited",' +
+        JSON.stringify({
+          sources: { tx: { actions: ["musicUrl"], qualitys } },
+        }) +
+        '); lx.on("request", ({info}) => "https://audio.example/' +
+        name +
+        '/" + info.type + (info.musicInfo.songmid === "fallback" ? "?fail" : ""));',
+    });
+    assert.equal(response.status, 200);
+    return response.body.id;
+  };
+  await api("/settings", "PUT", {
+    quality: "flac24bit",
+    qualityFallback: false,
+  });
+  const incompatible = await importSource("hires-only", ["flac24bit"]);
+  await api("/sources/routing", "PUT", {
+    id: incompatible,
+    platform: "tx",
+    enabled: true,
+    priority: 90,
+  });
+  await importSource("mixed", ["flac24bit", "flac", "320k"]);
+  const raw = {
+    source: "tx",
+    songmid: "fixture",
+    name: "song",
+    singer: "artist",
+  };
+  const cast = (deviceId, track = raw) =>
+    api("/player/play", "POST", { deviceId, tracks: [track] });
+  const compatible = await cast("play");
+  assert.equal(compatible.status, 200);
+  assert.equal(compatible.body.resolution.quality, "flac");
+  assert.deepEqual(probes, ["/mixed/flac"]);
+  assert.equal(
+    (await api("/sources", "GET")).body.find(
+      (source) => source.id === incompatible,
+    ).health?.tx,
+    undefined,
+  );
+
+  const explicitTrack = { ...compatible.body.track, quality: "flac24bit" };
+  const browser = await api("/player/browser", "POST", {
+    track: explicitTrack,
+  });
+  assert.equal(browser.status, 200);
+  assert.equal(browser.body.url, "https://audio.example/hires-only/flac24bit");
+  assert.equal(
+    (await cast("other", explicitTrack)).body.resolution.quality,
+    "flac24bit",
+  );
+  assert.equal(
+    (await cast("play", explicitTrack)).body.resolution.quality,
+    "flac",
+  );
+
+  probes.length = 0;
+  assert.equal(
+    (await cast("play", { ...raw, songmid: "fallback" })).status,
+    400,
+  );
+  assert.deepEqual(probes, ["/mixed/flac"]);
+  await api("/settings", "PUT", { qualityFallback: true });
+  const fallback = await cast("play", { ...raw, songmid: "fallback" });
+  assert.equal(fallback.status, 200);
+  assert.equal(fallback.body.resolution.quality, "320k");
+  assert.equal((await api("/settings", "GET")).body.quality, "flac24bit");
+  assert.deepEqual(casts, [
+    ["play", "https://audio.example/mixed/flac"],
+    ["other", "https://audio.example/hires-only/flac24bit"],
+    ["play", "https://audio.example/mixed/flac"],
+    ["play", "https://audio.example/mixed/320k?fail"],
+  ]);
+});
+
 test("assistant history is bounded before sending it to the model", async (t) => {
   const dataDir = await mkdtemp(
     join(tmpdir(), "speaker-platform-history-limit-"),

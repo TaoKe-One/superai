@@ -1,3 +1,4 @@
+import { usesL05cQqCompatibility } from "../../miot/playback.ts";
 import { libraryRef } from "../library/config.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -149,10 +150,18 @@ export class LxMusicService {
   async resolveTrack(track: MusicTrack): Promise<string> {
     return (await this.resolve(track, false)).url;
   }
-  async resolvePlayback(track: MusicTrack, signal?: AbortSignal) {
-    return this.resolve(track, true, signal);
+  async resolvePlayback(
+    track: MusicTrack,
+    signal?: AbortSignal,
+    speakerHardware?: string,
+  ) {
+    return this.resolve(track, true, signal, speakerHardware);
   }
-  async resolveFirstPlayable(tracks: MusicTrack[], outerSignal?: AbortSignal) {
+  async resolveFirstPlayable(
+    tracks: MusicTrack[],
+    outerSignal?: AbortSignal,
+    speakerHardware?: string,
+  ) {
     outerSignal?.throwIfAborted();
     const config = this.store.snapshot().config;
     const candidates = tracks.flatMap((track, index) =>
@@ -180,6 +189,7 @@ export class LxMusicService {
           failures,
           PLAYBACK_TIMEOUT_MS,
           outerSignal,
+          speakerHardware,
         );
       } catch (error) {
         outerSignal?.throwIfAborted();
@@ -191,6 +201,7 @@ export class LxMusicService {
         failures,
         SOURCE_TIMEOUT_MS,
         outerSignal,
+        speakerHardware,
       );
     }
     return this.raceSongSources(
@@ -198,6 +209,7 @@ export class LxMusicService {
       failures,
       PLAYBACK_TIMEOUT_MS,
       outerSignal,
+      speakerHardware,
     );
   }
 
@@ -206,6 +218,7 @@ export class LxMusicService {
     failures: ResolutionAttempt[],
     timeoutMs: number,
     outerSignal?: AbortSignal,
+    speakerHardware?: string,
     staggerMs = 0,
   ) {
     // Give each eligible platform a slot before trying additional scripts.
@@ -236,8 +249,7 @@ export class LxMusicService {
             Math.min(deadline, Date.now() + SOURCE_TIMEOUT_MS),
             attempts,
             signal,
-            false,
-            true,
+            { waitForRuntime: true, speakerHardware },
           );
           signal.throwIfAborted();
           return { index, resolution };
@@ -290,7 +302,7 @@ export class LxMusicService {
       Date.now() + 12000,
       attempts,
       signal,
-      true,
+      { checkingDisabledSource: true },
     );
   }
   private async recordHealth(
@@ -319,6 +331,7 @@ export class LxMusicService {
     track: MusicTrack,
     verifyAudio: boolean,
     signal?: AbortSignal,
+    speakerHardware?: string,
   ) {
     signal?.throwIfAborted();
     if (!track.lx) {
@@ -362,6 +375,7 @@ export class LxMusicService {
             attempts,
             remaining,
             signal,
+            speakerHardware,
             300,
           );
           return result.resolution;
@@ -389,6 +403,7 @@ export class LxMusicService {
           Math.min(deadline, Date.now() + SOURCE_TIMEOUT_MS),
           attempts,
           signal,
+          { speakerHardware },
         );
       } catch {
         signal?.throwIfAborted();
@@ -404,12 +419,23 @@ export class LxMusicService {
     deadline: number,
     attempts: ResolutionAttempt[],
     signal?: AbortSignal,
-    checkingDisabledSource = false,
-    waitForRuntime = false,
+    {
+      checkingDisabledSource = false,
+      waitForRuntime = false,
+      speakerHardware = "",
+    } = {},
   ) {
     const { platform, songInfo } = track.lx!;
     const config = this.store.lxQualitySettings;
-    const supported = source.sources[platform].qualitys;
+    const preferCompatibleQuality = usesL05cQqCompatibility(
+      speakerHardware,
+      platform,
+    );
+    const supported = source.sources[platform].qualitys.filter(
+      (quality) => !preferCompatibleQuality || quality !== "flac24bit",
+    );
+    // A source that only provides Hi-Res can still work on other players.
+    if (supported.length === 0) throw new LxResolutionError([...attempts]);
     const order = ["flac24bit", "flac", "320k", "128k"];
     const wanted = track.quality ?? config.lxQuality;
     const lower = order

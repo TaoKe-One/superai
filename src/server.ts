@@ -139,7 +139,7 @@ const QR_SCRIPT_FILE = fileURLToPath(
 const playbackServices = new WeakMap<
   JsonStore,
   {
-    services: Map<string, PlaybackService>;
+    resolveService: (id: string) => PlaybackService;
     facade: PlaybackService;
     monitoring: boolean;
   }
@@ -159,13 +159,18 @@ const playbackFor = (
         service = new PlaybackService(
           store,
           miot,
-          (track, signal) =>
-            new MusicServices(store, fetchImpl).resolvePlayback(track, signal),
+          (track, signal, hardware) =>
+            new MusicServices(store, fetchImpl).resolvePlayback(
+              track,
+              signal,
+              hardware,
+            ),
           id || undefined,
-          (tracks, signal) =>
+          (tracks, signal, hardware) =>
             new MusicServices(store, fetchImpl).resolveFirstPlayable(
               tracks,
               signal,
+              hardware,
             ),
           playbackLogs.get(store),
         );
@@ -193,29 +198,10 @@ const playbackFor = (
         return typeof value === "function" ? value.bind(service) : value;
       },
     });
-    entry = { services, facade, monitoring: false };
+    entry = { resolveService, facade, monitoring: false };
     playbackServices.set(store, entry);
   }
-  if (deviceId === undefined) return entry.facade;
-  let service = entry.services.get(deviceId);
-  if (!service) {
-    service = new PlaybackService(
-      store,
-      miot,
-      (track, signal) =>
-        new MusicServices(store, fetchImpl).resolvePlayback(track, signal),
-      deviceId,
-      (tracks, signal) =>
-        new MusicServices(store, fetchImpl).resolveFirstPlayable(
-          tracks,
-          signal,
-        ),
-      playbackLogs.get(store),
-    );
-    entry.services.set(deviceId, service);
-    if (entry.monitoring) service.startMonitoring();
-  }
-  return service;
+  return deviceId === undefined ? entry.facade : entry.resolveService(deviceId);
 };
 
 function sendJson(

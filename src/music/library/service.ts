@@ -376,23 +376,31 @@ export class MusicServices {
       ].join("\n"),
     );
   }
-  async resolveFirstPlayable(tracks: MusicTrack[], signal?: AbortSignal) {
+  async resolveFirstPlayable(
+    tracks: MusicTrack[],
+    signal?: AbortSignal,
+    speakerHardware?: string,
+  ) {
     this.assertOnline();
     const winner = await new LxMusicService(
       this.store,
       this.fetchImpl,
-    ).resolveFirstPlayable(tracks, signal);
+    ).resolveFirstPlayable(tracks, signal, speakerHardware);
     this.assertTrack(tracks[winner.index]);
     return winner;
   }
-  async resolvePlayback(track: MusicTrack, signal?: AbortSignal) {
+  async resolvePlayback(
+    track: MusicTrack,
+    signal?: AbortSignal,
+    speakerHardware?: string,
+  ) {
     signal?.throwIfAborted();
     this.assertTrack(track);
     if (!track.library) {
       const resolved = await new LxMusicService(
         this.store,
         this.fetchImpl,
-      ).resolvePlayback(track, signal);
+      ).resolvePlayback(track, signal, speakerHardware);
       this.assertTrack(track);
       return resolved;
     }
