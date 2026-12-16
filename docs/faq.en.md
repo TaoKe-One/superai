@@ -14,7 +14,7 @@ Starting with v0.1.6, SuperAI handles common DNS changes automatically. After tu
 
 ## NetEase search reports try max num or cannot build a playback queue
 
-Update to v0.1.16 or later. NetEase song and playlist searches use its web endpoint and retain song IDs and playback metadata. Detail enrichment waits up to two seconds and preserves search results if it fails. The upstream end marker takes precedence over the estimated total, preventing requests beyond the last page from repeating the first page. KuGou and Kuwo retry an empty page after a short delay. Persistent missing pages leave the existing queue intact and report an error.
+Update to v0.1.17 or later. NetEase song and playlist searches use its web endpoint and retain song IDs and playback metadata. Detail enrichment waits up to two seconds and preserves search results if it fails. The upstream end marker takes precedence over the estimated total, preventing requests beyond the last page from repeating the first page. KuGou uses anonymous signed search requests. KuGou and Kuwo retry an empty page after a short delay. Migu preserves pagination counts from its original recording groups. If its final page contains only unavailable entries, the playable recordings already loaded can still form the queue and start playback. Persistent missing pages leave the existing queue intact and report an error.
 
 Successful search confirms catalog access. If a source returns invalid audio or times out, check its platform sample results and playback logs. Availability can vary across platforms and recordings.
 

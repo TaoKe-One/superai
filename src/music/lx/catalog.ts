@@ -6,6 +6,7 @@ import {
   wyPlaylistSearch,
   kgMusicSearch,
   kwSongSearch,
+  mgSongSearch,
 } from "./search.ts";
 import mgSearch from "../../../vendor/lx-music/musicSdk/mg/musicSearch.js";
 import kwList from "../../../vendor/lx-music/musicSdk/kw/songList.js";
@@ -52,7 +53,12 @@ const modules: Record<string, Record<string, any>> = {
     hot: wyHot,
     board: wyBoard,
   },
-  mg: { search: mgSearch, list: mgList, hot: mgHot, board: mgBoard },
+  mg: {
+    search: { ...mgSearch, search: mgSongSearch },
+    list: mgList,
+    hot: mgHot,
+    board: mgBoard,
+  },
 };
 const lyricModules: Record<string, any> = {
   kw: kwLyric,
@@ -161,7 +167,7 @@ export class LxCatalog {
         ...result,
         page,
         page_size: limit,
-        returned_count: result.list.length,
+        returned_count: result.returned_count ?? result.list.length,
         has_more: result.has_more ?? page * limit < Number(result.total || 0),
       };
     }
@@ -199,7 +205,7 @@ export class LxCatalog {
       list: list.slice(0, 200),
       page,
       page_size: result.limit ?? 30,
-      returned_count: list.length,
+      returned_count: result.returned_count ?? list.length,
       has_more:
         result.has_more ?? page * (result.limit ?? 30) < (result.total ?? 0),
     };

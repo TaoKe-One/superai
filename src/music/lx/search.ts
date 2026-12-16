@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { createHash } from "node:crypto";
 import { currentLxSignal, httpFetch } from "./http.ts";
 import { weapi } from "../../../vendor/lx-music/musicSdk/wy/utils/crypto.js";
 import { formatPlayTime, sizeFormate } from "../../../vendor/lx-music/index.js";
@@ -222,17 +223,51 @@ export async function kgMusicSearch(
   limit: number,
 ) {
   for (let attempt = 0; ; attempt++) {
+    const now = Date.now();
+    const md5 = (value: string) =>
+      createHash("md5").update(value).digest("hex");
+    const mid = md5(String(now));
+    const params: Record<string, string> = {
+      sorttype: "0",
+      keyword,
+      pagesize: String(limit),
+      page: String(page),
+      userid: "0",
+      appid: "3116",
+      token: "",
+      clienttime: String(Math.floor(now / 1000)),
+      iscorrection: "1",
+      uuid: "-",
+      mid,
+      dfid: "-",
+      clientver: "11070",
+      platform: attempt === 0 ? "AndroidFilter" : "WebFilter",
+    };
+    const salt = "LnT6xpN3khm36zse0QzvmgTZ3waWdRSA";
+    params.signature = md5(
+      salt +
+        Object.keys(params)
+          .sort()
+          .map((key) => `${key}=${params[key]}`)
+          .join("") +
+        salt,
+    );
     const { body, statusCode } = await httpFetch(
-      `https://songsearch.kugou.com/song_search_v2?platform=${attempt === 0 ? "AndroidFilter" : "WebFilter"}&iscorrection=1&keyword=${encodeURIComponent(keyword)}&hifiquality=0&pagesize=${limit}&PrivilegeFilter=0&page=${page}`,
+      `https://complexsearch.kugou.com/v2/search/song?${new URLSearchParams(params)}`,
       {
         headers: {
-          "User-Agent": "Mozilla/5.0",
-          Referer: "https://www.kugou.com/",
+          "User-Agent": "Android14-1070-11070-201-0-SearchSong-wifi",
+          "KG-Rec": "1",
+          "KG-RC": "1",
+          "KG-CLIENTTIMEMS": String(now),
+          mid,
+          "x-router": "complexsearch.kugou.com",
         },
       },
     ).promise;
     if (
       statusCode !== 200 ||
+      body?.status === 0 ||
       body?.error_code !== 0 ||
       !Array.isArray(body.data?.lists) ||
       !Number.isSafeInteger(Number(body.data.total)) ||
@@ -247,5 +282,48 @@ export async function kgMusicSearch(
       continue;
     }
     return body;
+  }
+}
+
+export async function mgSongSearch(
+  this: {
+    musicSearch: (keyword: string, page: number, limit: number) => Promise<any>;
+    filterData: (rows: any[][]) => any[];
+  },
+  keyword: string,
+  page = 1,
+  limit = 30,
+) {
+  for (let attempt = 0; ; attempt++) {
+    const body = await this.musicSearch(keyword, page, limit);
+    const data = body?.songResultData;
+    const total = Number(data?.totalCount);
+    const rows = data?.resultList;
+    if (
+      body?.code !== "000000" ||
+      !Number.isSafeInteger(total) ||
+      total < 0 ||
+      !Array.isArray(rows) ||
+      !rows.every(Array.isArray)
+    )
+      throw new Error("咪咕搜索返回数据异常，请重试");
+    if (!rows.length && (page - 1) * limit < total) {
+      if (attempt === 0) {
+        await waitForSearchRetry();
+        continue;
+      }
+      throw new Error("咪咕搜索返回不完整，请重试");
+    }
+    return {
+      list: this.filterData(rows),
+      source: "mg",
+      total,
+      limit,
+      allPage: Math.ceil(total / limit),
+      has_more: page * limit < total,
+      // Groups can contain alternative recordings or unavailable entries.
+      // Their raw count establishes pagination independently of filtering.
+      returned_count: rows.length,
+    };
   }
 }

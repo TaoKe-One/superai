@@ -9,7 +9,7 @@ The GHCR image includes FFmpeg and supports Linux `amd64` and `arm64`. Docker se
 ```bash
 docker run -d --name superai --restart unless-stopped \
   -p 8787:8787 -p 8788:8788 -v superai-data:/data \
-  ghcr.io/taoke-one/superai:0.1.16
+  ghcr.io/taoke-one/superai:0.1.17
 ```
 
 Settings, playlists, and the key live in the `superai-data` volume. [Docker Hub](https://hub.docker.com/r/taokeone/superai) · [GitHub Container Registry](https://github.com/TaoKe-One/superai/pkgs/container/superai). Use the GHCR image for this version once it appears in GitHub Releases. Until then, build this checkout with `docker compose up -d --build`. Docker Hub is an optional mirror after synchronization.
@@ -19,7 +19,7 @@ Settings, playlists, and the key live in the `superai-data` volume. [Docker Hub]
 You can also pull from GitHub or use the same reference in the run command above.
 
 ```bash
-docker pull ghcr.io/taoke-one/superai:0.1.16
+docker pull ghcr.io/taoke-one/superai:0.1.17
 ```
 
 ## Docker Compose
@@ -29,7 +29,7 @@ Create `compose.yaml` in your deployment directory with the following contents.
 ```yaml
 services:
   superai:
-    image: ghcr.io/taoke-one/superai:0.1.16
+    image: ghcr.io/taoke-one/superai:0.1.17
     restart: unless-stopped
     ports:
       - "8787:8787"
@@ -50,7 +50,7 @@ docker compose up -d
 To use the Compose file included in the repository, run this in the project root. Existing installations should keep the same Compose project and data volume.
 
 ```bash
-PUBLISH_HOST=0.0.0.0 SUPERAI_IMAGE=ghcr.io/taoke-one/superai:0.1.16 docker compose up -d --no-build --pull always
+PUBLISH_HOST=0.0.0.0 SUPERAI_IMAGE=ghcr.io/taoke-one/superai:0.1.17 docker compose up -d --no-build --pull always
 ```
 
 You can save `SUPERAI_IMAGE` in `.env`. To upgrade, change its version tag and run `docker compose up -d --no-build --pull always`. For a local source build, remove `SUPERAI_IMAGE` and run `docker compose up -d --build`.
@@ -109,7 +109,7 @@ An existing container deployed with `-p 127.0.0.1:8787:8787` accepts connections
 docker stop superai && docker rename superai superai-local && \
 docker run -d --name superai --restart unless-stopped \
   -p 192.168.1.10:8787:8787 -p 192.168.1.10:8788:8788 -v superai-data:/data \
-  ghcr.io/taoke-one/superai:0.1.16
+  ghcr.io/taoke-one/superai:0.1.17
 ```
 
 For the repository Compose file, set `PUBLISH_HOST` to `0.0.0.0` or the host's LAN IP in the existing project's `.env`, then run `docker compose up -d`. With the standalone Compose example in the README, edit `ports` directly. For Node.js, set `HOST` and restart the process.

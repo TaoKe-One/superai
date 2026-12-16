@@ -773,6 +773,65 @@ test("volume drag skips intermediate values and ignores stale playback polls", a
   assert.deepEqual(calls, [15, 40]);
 });
 
+test("a validated final catalog page containing only unavailable recordings does not prevent playable songs from starting", async () => {
+  const calls = [],
+    casts = [],
+    elements = new Map();
+  const context = {
+    document: {
+      addEventListener() {},
+      querySelector(id) {
+        if (!elements.has(id)) elements.set(id, { addEventListener() {} });
+        return elements.get(id);
+      },
+    },
+    window: { addEventListener() {} },
+    setInterval() {},
+    clearInterval() {},
+    AbortSignal,
+    AbortController,
+    async fetch(path, options) {
+      const request = options.body && JSON.parse(options.body);
+      let data = {};
+      if (path === "/api/lx/catalog") {
+        calls.push(request.page);
+        data = {
+          list: request.page === 1 ? [track("1")] : [],
+          total: 2,
+          page_size: 1,
+          returned_count: 1,
+          has_more: request.page === 1,
+        };
+      }
+      if (path === "/api/lx/player/play") casts.push(request);
+      if (path === "/api/playback/state")
+        data = {
+          playbackQueue: { tracks: [track("original")], currentIndex: 0 },
+        };
+      return { ok: true, json: async () => data };
+    },
+  };
+  vm.runInNewContext(code, context);
+  const bridge = context.SpeakerLX;
+  const player = bridge.player({
+    stopCastHeartbeat() {},
+    beginLoading() {},
+    endLoading() {},
+  });
+  const load = bridge.onlineTrackLoader({ page: 1 });
+  assert.equal(
+    await player.playContext([track("1")], 0, (signal) =>
+      load(signal, () => true),
+    ),
+    true,
+  );
+  assert.deepEqual(calls, [1, 2]);
+  assert.deepEqual(
+    casts[0].tracks.map((t) => t.id),
+    ["1"],
+  );
+});
+
 test("known catalog pages retry transient emptiness and reject persistent missing pages without truncating the queue", async () => {
   for (const transient of [true, false]) {
     const elements = new Map(),

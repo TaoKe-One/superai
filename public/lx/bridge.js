@@ -132,12 +132,23 @@
       ["kw", "kg"].includes(request.source_id) &&
       request.operation === "search";
     let knownPages;
+    const isFilteredFinalPage = (result) => {
+      const items = result.items ?? result.list;
+      return (
+        Array.isArray(items) &&
+        !items.length &&
+        (result.hasMore ?? result.has_more) === false &&
+        Number.isSafeInteger(result.returned_count) &&
+        result.returned_count > 0
+      );
+    };
     const loadPage = async (page) => {
       let result = await api(path, "POST", { ...request, page }, active);
       if (
         knownPages &&
         page <= knownPages &&
-        !(result.items ?? result.list)?.length
+        !(result.items ?? result.list)?.length &&
+        !isFilteredFinalPage(result)
       )
         result = await api(path, "POST", { ...request, page }, active);
       return result;
@@ -149,8 +160,12 @@
         result.hasMore ??
         result.has_more ??
         (knownPages ? page < knownPages : false);
-      if (!Array.isArray(items) || (!items.length && knownPages))
+      if (
+        !Array.isArray(items) ||
+        (!items.length && knownPages && !isFilteredFinalPage(result))
+      )
         throw new Error("列表分页返回缺失的数据，无法建立完整队列，请重试");
+      if (isFilteredFinalPage(result)) return false;
       const fingerprint = JSON.stringify(items.map(trackIdentity));
       if (seenPages.has(fingerprint) || (!items.length && hasMore))
         throw new Error("列表分页返回重复或缺失的数据，无法建立完整队列");
